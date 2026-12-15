@@ -3,7 +3,7 @@ export interface Screen {
   lastSeen: string; token: string; creativeId?: string | null; creativeIds?: string[]
 }
 export interface Campaign { id: string; name: string; advertiser: string; screens: number; start: string; end: string; status: 'Active' | 'Programmée' | 'Brouillon' }
-export interface Creative { id: string; title: string; type: string; updatedAt: string; color: string }
+export interface Creative { id: string; title: string; type: string; updatedAt: string; color: string; assetUrl?: string | null }
 
 const colorHex: Record<string,string> = { peach:'#f1a66f', blue:'#6887e9', green:'#68ad78', neutral:'#6558e8' }
 function localId(prefix:string) { return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2,7)}` }
@@ -13,7 +13,7 @@ function mapScreen(row:any):Screen {
 }
 function mapCreative(row:any):Creative {
   const color = Object.entries(colorHex).find(([,hex]) => hex.toLowerCase() === String(row.background_color || '').toLowerCase())?.[0] || 'blue'
-  return { id:row.id, title:row.title, type:row.content_type || 'Diaporama', updatedAt:row.updated_at ? new Date(row.updated_at).toLocaleDateString('fr-FR') : '—', color }
+  return { id:row.id, title:row.title, type:row.content_type || 'Diaporama', updatedAt:row.updated_at ? new Date(row.updated_at).toLocaleDateString('fr-FR') : '—', color, assetUrl:row.asset_url || null }
 }
 
 export const useAdManager = () => {
@@ -130,6 +130,40 @@ export const useAdManager = () => {
     screens.value=screens.value.map(s=>s.id===screenId?{...s,creativeIds:[...creativeIds],creativeId:creativeIds[0]||null}:s)
     persist()
   }
+  async function uploadCreative(file: File) {
+    if (!supabase || !cloudConnected.value || !organizationId.value) {
+      throw new Error('Connecte-toi à Supabase avant d’envoyer un média.')
+    }
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4']
+    if (!allowed.includes(file.type)) throw new Error('Format non pris en charge. Utilise JPG, PNG, WebP ou MP4.')
+    if (file.size > 50 * 1024 * 1024) throw new Error('Le fichier dépasse la limite de 50 Mo.')
+
+    const isVideo = file.type === 'video/mp4'
+    const baseName = file.name.replace(/\.[^.]+$/, '').trim() || 'Nouveau média'
+    const safeName = file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(-100) || 'media'
+    const objectPath = `${organizationId.value}/${localId('asset')}-${safeName}`
+    const bucket = supabase.storage.from('admanager-media')
+    const { error: uploadError } = await bucket.upload(objectPath, file, { contentType: file.type, upsert: false })
+    if (uploadError) throw uploadError
+
+    const { data: publicData } = bucket.getPublicUrl(objectPath)
+    const { data, error } = await supabase.from('creatives').insert({
+      organization_id: organizationId.value,
+      title: baseName,
+      content_type: isVideo ? 'Vidéo' : 'Image',
+      asset_url: publicData.publicUrl,
+      background_color: colorHex.blue,
+      duration_seconds: 8
+    }).select('*').single()
+    if (error) {
+      await bucket.remove([objectPath])
+      throw error
+    }
+    creatives.value.unshift(mapCreative(data))
+    persist()
+    return data
+  }
+
   async function addCreative(title:string,type='Visuel personnalisé') {
     const color=['peach','blue','green'][Math.floor(Math.random()*3)]!
     if(cloudConnected.value && supabase) {
@@ -140,5 +174,5 @@ export const useAdManager = () => {
     creatives.value.unshift({id:localId('cr'),title,type,updatedAt:'À l’instant',color}); persist()
   }
   function addCampaign(name:string,advertiser:string) { campaigns.value.unshift({id:localId('cmp'),name,advertiser,screens:1,start:new Date().toISOString().slice(0,10),end:'',status:'Brouillon'}); persist() }
-  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,addCreative,addCampaign,cloudConnected,cloudError}
+  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,addCreative,uploadCreative,addCampaign,cloudConnected,cloudError}
 }
