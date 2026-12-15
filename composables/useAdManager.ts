@@ -1,0 +1,144 @@
+export interface Screen {
+  id: string; name: string; location: string; status: 'En ligne' | 'Hors ligne'
+  lastSeen: string; token: string; creativeId?: string | null; creativeIds?: string[]
+}
+export interface Campaign { id: string; name: string; advertiser: string; screens: number; start: string; end: string; status: 'Active' | 'Programmée' | 'Brouillon' }
+export interface Creative { id: string; title: string; type: string; updatedAt: string; color: string }
+
+const colorHex: Record<string,string> = { peach:'#f1a66f', blue:'#6887e9', green:'#68ad78', neutral:'#6558e8' }
+function localId(prefix:string) { return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2,7)}` }
+function mapScreen(row:any):Screen {
+  const recent = row.last_seen_at && Date.now() - new Date(row.last_seen_at).getTime() < 120000
+  return { id:row.id, name:row.name, location:row.location || '', status:recent?'En ligne':'Hors ligne', lastSeen:row.last_seen_at ? new Date(row.last_seen_at).toLocaleString('fr-FR') : 'Jamais connectée', token:row.device_token, creativeIds:[] }
+}
+function mapCreative(row:any):Creative {
+  const color = Object.entries(colorHex).find(([,hex]) => hex.toLowerCase() === String(row.background_color || '').toLowerCase())?.[0] || 'blue'
+  return { id:row.id, title:row.title, type:row.content_type || 'Diaporama', updatedAt:row.updated_at ? new Date(row.updated_at).toLocaleDateString('fr-FR') : '—', color }
+}
+
+export const useAdManager = () => {
+  const screens = useState<Screen[]>('admanager-screens', () => [
+    { id:'scr-01', name:'Écran comptoir', location:'Dakar · Plateau', status:'En ligne', lastSeen:'À l’instant', token:'demo-screen-01' },
+    { id:'scr-02', name:'Vitrine principale', location:'Dakar · Almadies', status:'En ligne', lastSeen:'Il y a 2 min', token:'demo-screen-02' },
+    { id:'scr-03', name:'Menu board — salle', location:'Thiès · Centre', status:'Hors ligne', lastSeen:'Il y a 3 h', token:'demo-screen-03' }
+  ])
+  const campaigns = useState<Campaign[]>('admanager-campaigns', () => [
+    { id:'cmp-01', name:'Offre déjeuner', advertiser:'Le Baobab', screens:4, start:'2026-06-01', end:'2026-06-30', status:'Active' },
+    { id:'cmp-02', name:'Ouverture été', advertiser:'Maison Kër', screens:2, start:'2026-06-20', end:'2026-07-15', status:'Programmée' },
+    { id:'cmp-03', name:'Promotion Tabaski', advertiser:'Sunu Market', screens:8, start:'2026-05-20', end:'2026-06-05', status:'Brouillon' }
+  ])
+  const creatives = useState<Creative[]>('admanager-creatives', () => [
+    { id:'cr-01', title:'Menu déjeuner', type:'Menu board', updatedAt:'Aujourd’hui', color:'peach' },
+    { id:'cr-02', title:'Promo de la semaine', type:'Visuel promotionnel', updatedAt:'Hier', color:'blue' },
+    { id:'cr-03', title:'Bienvenue chez nous', type:'Diaporama', updatedAt:'12 juin', color:'green' }
+  ])
+  const initialized = useState<boolean>('admanager-initialized', () => false)
+  const cloudConnected = useState<boolean>('admanager-cloud-connected', () => false)
+  const organizationId = useState<string>('admanager-organization-id', () => '')
+  const cloudError = useState<string>('admanager-cloud-error', () => '')
+  const supabase = import.meta.client ? useNuxtApp().$supabase : null
+
+  function persist() {
+    if (!import.meta.client) return
+    localStorage.setItem('admanager-demo-v1', JSON.stringify({ screens:screens.value, campaigns:campaigns.value, creatives:creatives.value }))
+  }
+  function loadLocal() {
+    if (!import.meta.client) return
+    try {
+      const raw=localStorage.getItem('admanager-demo-v1')
+      if (raw) { const d=JSON.parse(raw); if(Array.isArray(d.screens))screens.value=d.screens; if(Array.isArray(d.campaigns))campaigns.value=d.campaigns; if(Array.isArray(d.creatives))creatives.value=d.creatives }
+    } catch(e) { console.warn('Données locales illisibles',e) }
+  }
+  async function importLocalToCloud(orgId:string) {
+    if(!supabase) return
+    const localScreens=[...screens.value], localCreatives=[...creatives.value]
+    const creativeMap=new Map<string,string>(), screenMap=new Map<string,string>()
+    for(const c of localCreatives) {
+      const {data,error}=await supabase.from('creatives').insert({organization_id:orgId,title:c.title,content_type:c.type,background_color:colorHex[c.color]||colorHex.blue,duration_seconds:8}).select('*').single()
+      if(error) throw error
+      creativeMap.set(c.id,data.id)
+    }
+    for(const s of localScreens) {
+      const {data,error}=await supabase.from('screens').insert({organization_id:orgId,name:s.name,location:s.location||''}).select('*').single()
+      if(error) throw error
+      screenMap.set(s.id,data.id)
+      const ids=Array.isArray(s.creativeIds)?s.creativeIds:(s.creativeId?[s.creativeId]:[])
+      const playlist=ids.map(id=>creativeMap.get(id)).filter((id):id is string=>Boolean(id))
+      if(playlist.length) {
+        const {error:playlistError}=await supabase.rpc('replace_screen_playlist',{p_screen_id:data.id,p_creative_ids:playlist})
+        if(playlistError) throw playlistError
+      }
+    }
+  }
+  async function loadCloud() {
+    if(!supabase) return
+    const {data:{session},error:sessionError}=await supabase.auth.getSession()
+    if(sessionError) throw sessionError
+    if(!session) return
+    const {data:membership,error:memberError}=await supabase.from('organization_members').select('organization_id').eq('user_id',session.user.id).limit(1).maybeSingle()
+    if(memberError) throw memberError
+    if(!membership?.organization_id) throw new Error('Aucun espace de travail associé à ce compte. Vérifie que la migration SQL a été exécutée.')
+    const orgId=membership.organization_id as string
+    organizationId.value=orgId
+    let [{data:screenRows,error:screenError},{data:creativeRows,error:creativeError}]=await Promise.all([
+      supabase.from('screens').select('*').eq('organization_id',orgId).order('created_at'),
+      supabase.from('creatives').select('*').eq('organization_id',orgId).order('created_at')
+    ])
+    if(screenError) throw screenError
+    if(creativeError) throw creativeError
+    // One-time bootstrap: if the new workspace is empty, copy this browser's demo data to it.
+    if((screenRows||[]).length===0 && (creativeRows||[]).length===0 && (screens.value.length>0 || creatives.value.length>0)) {
+      await importLocalToCloud(orgId)
+      ;[{data:screenRows,error:screenError},{data:creativeRows,error:creativeError}]=await Promise.all([
+        supabase.from('screens').select('*').eq('organization_id',orgId).order('created_at'),
+        supabase.from('creatives').select('*').eq('organization_id',orgId).order('created_at')
+      ])
+      if(screenError) throw screenError
+      if(creativeError) throw creativeError
+    }
+    const {data:items,error:itemError}=await supabase.from('screen_playlist_items').select('screen_id,creative_id,position').eq('organization_id',orgId).order('position')
+    if(itemError) throw itemError
+    const idsByScreen=new Map<string,string[]>()
+    for(const row of items||[]) idsByScreen.set(row.screen_id,[...(idsByScreen.get(row.screen_id)||[]),row.creative_id])
+    screens.value=(screenRows||[]).map((r:any)=>({...mapScreen(r),creativeIds:idsByScreen.get(r.id)||[]}))
+    creatives.value=(creativeRows||[]).map(mapCreative)
+    cloudConnected.value=true
+    cloudError.value=''
+    persist()
+  }
+  async function hydrate() {
+    if(!import.meta.client) return
+    // Retry cloud hydration after auth/session becomes available, even if local data was already hydrated.
+    if(initialized.value && (!supabase || cloudConnected.value)) return
+    if(!initialized.value) loadLocal()
+    try { await loadCloud() } catch(e:any) { cloudError.value=e?.message||'Erreur de synchronisation Supabase'; console.warn('Cloud AdManager:',cloudError.value) }
+    initialized.value=true
+  }
+  async function addScreen(name:string,location:string) {
+    if(cloudConnected.value && supabase) {
+      const {data,error}=await supabase.from('screens').insert({organization_id:organizationId.value,name,location:location||'Emplacement à définir'}).select('*').single()
+      if(error) throw error
+      screens.value.unshift(mapScreen(data)); persist(); return
+    }
+    screens.value.unshift({id:localId('scr'),name,location:location||'Emplacement à définir',status:'Hors ligne',lastSeen:'Jamais connectée',token:localId('screen'),creativeIds:[]}); persist()
+  }
+  async function assignPlaylist(screenId:string,creativeIds:string[]) {
+    if(cloudConnected.value && supabase) {
+      const {error}=await supabase.rpc('replace_screen_playlist',{p_screen_id:screenId,p_creative_ids:creativeIds})
+      if(error) throw error
+    }
+    screens.value=screens.value.map(s=>s.id===screenId?{...s,creativeIds:[...creativeIds],creativeId:creativeIds[0]||null}:s)
+    persist()
+  }
+  async function addCreative(title:string,type='Visuel personnalisé') {
+    const color=['peach','blue','green'][Math.floor(Math.random()*3)]!
+    if(cloudConnected.value && supabase) {
+      const {data,error}=await supabase.from('creatives').insert({organization_id:organizationId.value,title,content_type:type,background_color:colorHex[color],duration_seconds:8}).select('*').single()
+      if(error) throw error
+      creatives.value.unshift(mapCreative(data)); persist(); return
+    }
+    creatives.value.unshift({id:localId('cr'),title,type,updatedAt:'À l’instant',color}); persist()
+  }
+  function addCampaign(name:string,advertiser:string) { campaigns.value.unshift({id:localId('cmp'),name,advertiser,screens:1,start:new Date().toISOString().slice(0,10),end:'',status:'Brouillon'}); persist() }
+  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,addCreative,addCampaign,cloudConnected,cloudError}
+}
