@@ -32,7 +32,7 @@ function exportCsv(){
   const rows:(string|number)[][]=[['Catégorie','Nom','Emplacement','Type','Démarrages','Période début (UTC)','Période fin (UTC)']]
   for(const row of report.value.by_screen) rows.push(['Écran',row.name,row.location||'', '',Number(row.plays)||0,start,end])
   for(const row of report.value.by_creative) rows.push(['Contenu',row.title,'',row.type,Number(row.plays)||0,start,end])
-  const csv='\ufeff'+rows.map(row=>row.map(csvCell).join(';')).join('\r\n')
+  const csv='\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')
   const blob=new Blob([csv],{type:'text/csv;charset=utf-8'})
   const url=URL.createObjectURL(blob), link=document.createElement('a')
   link.href=url
