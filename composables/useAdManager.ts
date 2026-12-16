@@ -1,7 +1,7 @@
 export interface Screen {
   id: string; name: string; location: string; status: 'En ligne' | 'Hors ligne'
   lastSeen: string; token: string; creativeId?: string | null; creativeIds?: string[]
-  playlistSchedules?: Record<string, { startsAt: string | null; endsAt: string | null }>
+  playlistSchedules?: Record<string, { startsAt: string | null; endsAt: string | null; repeatDays?: number[] | null; dailyStart?: string | null; dailyEnd?: string | null; timezone?: string | null }>
 }
 export interface Campaign { id: string; name: string; advertiser: string; screens: number; start: string; end: string; status: 'Active' | 'Programmée' | 'Brouillon' }
 export interface Creative { id: string; title: string; type: string; updatedAt: string; color: string; assetUrl?: string | null }
@@ -97,14 +97,14 @@ export const useAdManager = () => {
       if(screenError) throw screenError
       if(creativeError) throw creativeError
     }
-    const {data:items,error:itemError}=await supabase.from('screen_playlist_items').select('screen_id,creative_id,position,starts_at,ends_at').eq('organization_id',orgId).order('position')
+    const {data:items,error:itemError}=await supabase.from('screen_playlist_items').select('screen_id,creative_id,position,starts_at,ends_at,repeat_days,daily_start,daily_end,timezone').eq('organization_id',orgId).order('position')
     if(itemError) throw itemError
     const idsByScreen=new Map<string,string[]>()
-    const schedulesByScreen=new Map<string,Record<string,{startsAt:string|null;endsAt:string|null}>>()
+    const schedulesByScreen=new Map<string,Record<string,{startsAt:string|null;endsAt:string|null;repeatDays:number[]|null;dailyStart:string|null;dailyEnd:string|null;timezone:string|null}>>()
     for(const row of items||[]) {
       idsByScreen.set(row.screen_id,[...(idsByScreen.get(row.screen_id)||[]),row.creative_id])
       const schedules=schedulesByScreen.get(row.screen_id)||{}
-      schedules[row.creative_id]={startsAt:row.starts_at||null,endsAt:row.ends_at||null}
+      schedules[row.creative_id]={startsAt:row.starts_at||null,endsAt:row.ends_at||null,repeatDays:row.repeat_days||null,dailyStart:row.daily_start||null,dailyEnd:row.daily_end||null,timezone:row.timezone||null}
       schedulesByScreen.set(row.screen_id,schedules)
     }
     screens.value=(screenRows||[]).map((r:any)=>({...mapScreen(r),creativeIds:idsByScreen.get(r.id)||[],playlistSchedules:schedulesByScreen.get(r.id)||{}}))
@@ -130,17 +130,18 @@ export const useAdManager = () => {
     screens.value.unshift({id:localId('scr'),name,location:location||'Emplacement à définir',status:'Hors ligne',lastSeen:'Jamais connectée',token:localId('screen'),creativeIds:[]}); persist()
   }
   async function assignPlaylist(screenId:string,creativeIds:string[]) {
-    let preserved:Record<string,{startsAt:string|null;endsAt:string|null}>={}
+    type PlaylistSchedule={startsAt:string|null;endsAt:string|null;repeatDays:number[]|null;dailyStart:string|null;dailyEnd:string|null;timezone:string|null}
+    let preserved:Record<string,PlaylistSchedule>={}
     if(cloudConnected.value && supabase) {
-      const {data:existing,error:readError}=await supabase.from('screen_playlist_items').select('creative_id,starts_at,ends_at').eq('screen_id',screenId)
+      const {data:existing,error:readError}=await supabase.from('screen_playlist_items').select('creative_id,starts_at,ends_at,repeat_days,daily_start,daily_end,timezone').eq('screen_id',screenId)
       if(readError) throw readError
-      for(const row of existing||[]) if(row.starts_at||row.ends_at) preserved[row.creative_id]={startsAt:row.starts_at||null,endsAt:row.ends_at||null}
+      for(const row of existing||[]) if(row.starts_at||row.ends_at||row.repeat_days?.length) preserved[row.creative_id]={startsAt:row.starts_at||null,endsAt:row.ends_at||null,repeatDays:row.repeat_days||null,dailyStart:row.daily_start||null,dailyEnd:row.daily_end||null,timezone:row.timezone||null}
       const {error}=await supabase.rpc('replace_screen_playlist',{p_screen_id:screenId,p_creative_ids:creativeIds})
       if(error) throw error
       for(const creativeId of creativeIds) {
         const schedule=preserved[creativeId]
         if(!schedule) continue
-        const {error:scheduleError}=await supabase.from('screen_playlist_items').update({starts_at:schedule.startsAt,ends_at:schedule.endsAt}).eq('screen_id',screenId).eq('creative_id',creativeId)
+        const {error:scheduleError}=await supabase.from('screen_playlist_items').update({starts_at:schedule.startsAt,ends_at:schedule.endsAt,repeat_days:schedule.repeatDays,daily_start:schedule.dailyStart,daily_end:schedule.dailyEnd,timezone:schedule.timezone}).eq('screen_id',screenId).eq('creative_id',creativeId)
         if(scheduleError) throw scheduleError
       }
     }
@@ -151,10 +152,23 @@ export const useAdManager = () => {
   async function setPlaylistSchedule(screenId:string,creativeId:string,startsAt:string|null,endsAt:string|null) {
     if(!cloudConnected.value||!supabase) throw new Error('Connecte-toi à Supabase pour programmer ce média.')
     if(startsAt&&endsAt&&new Date(endsAt).getTime()<=new Date(startsAt).getTime()) throw new Error('La fin doit être postérieure au début.')
-    const {data,error}=await supabase.from('screen_playlist_items').update({starts_at:startsAt,ends_at:endsAt}).eq('screen_id',screenId).eq('creative_id',creativeId).select('id').maybeSingle()
+    const {data,error}=await supabase.from('screen_playlist_items').update({starts_at:startsAt,ends_at:endsAt,repeat_days:null,daily_start:null,daily_end:null,timezone:null}).eq('screen_id',screenId).eq('creative_id',creativeId).select('id').maybeSingle()
     if(error) throw error
     if(!data) throw new Error('Ce média n’est plus dans la playlist. Actualise la page et réessaie.')
-    const schedule={startsAt,endsAt}
+    const schedule={startsAt,endsAt,repeatDays:null,dailyStart:null,dailyEnd:null,timezone:null}
+    screens.value=screens.value.map(s=>s.id===screenId?{...s,playlistSchedules:{...(s.playlistSchedules||{}),[creativeId]:schedule}}:s)
+    persist()
+  }
+  async function setWeeklyPlaylistSchedule(screenId:string,creativeId:string,repeatDays:number[],dailyStart:string,dailyEnd:string,timezone:string) {
+    if(!cloudConnected.value||!supabase) throw new Error('Connecte-toi à Supabase pour programmer ce média.')
+    const days=[...new Set(repeatDays)].sort((a,b)=>a-b)
+    if(!days.length||days.some(day=>!Number.isInteger(day)||day<1||day>7)) throw new Error('Choisis au moins un jour valide.')
+    if(!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(dailyStart)||!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(dailyEnd)||dailyEnd<=dailyStart) throw new Error('L’heure de fin doit être postérieure à l’heure de début, le même jour.')
+    if(!timezone) throw new Error('Choisis un fuseau horaire.')
+    const {data,error}=await supabase.from('screen_playlist_items').update({starts_at:null,ends_at:null,repeat_days:days,daily_start:dailyStart,daily_end:dailyEnd,timezone}).eq('screen_id',screenId).eq('creative_id',creativeId).select('id').maybeSingle()
+    if(error) throw error
+    if(!data) throw new Error('Ce média n’est plus dans la playlist. Actualise la page et réessaie.')
+    const schedule={startsAt:null,endsAt:null,repeatDays:days,dailyStart,dailyEnd,timezone}
     screens.value=screens.value.map(s=>s.id===screenId?{...s,playlistSchedules:{...(s.playlistSchedules||{}),[creativeId]:schedule}}:s)
     persist()
   }
@@ -202,5 +216,5 @@ export const useAdManager = () => {
     creatives.value.unshift({id:localId('cr'),title,type,updatedAt:'À l’instant',color}); persist()
   }
   function addCampaign(name:string,advertiser:string) { campaigns.value.unshift({id:localId('cmp'),name,advertiser,screens:1,start:new Date().toISOString().slice(0,10),end:'',status:'Brouillon'}); persist() }
-  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,addCreative,uploadCreative,addCampaign,cloudConnected,cloudError}
+  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,cloudConnected,cloudError}
 }
