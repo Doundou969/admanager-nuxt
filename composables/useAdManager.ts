@@ -3,11 +3,22 @@ export interface Screen {
   lastSeen: string; token: string; creativeId?: string | null; creativeIds?: string[]
   playlistSchedules?: Record<string, { startsAt: string | null; endsAt: string | null; repeatDays?: number[] | null; dailyStart?: string | null; dailyEnd?: string | null; timezone?: string | null }>
 }
-export interface Campaign { id: string; name: string; advertiser: string; screens: number; start: string; end: string; status: 'Active' | 'Programmée' | 'Brouillon' }
+export interface Campaign { id: string; name: string; advertiser: string; screens: number; start: string; end: string; status: 'Active' | 'Programmée' | 'Brouillon' | 'Terminée'; creativeIds?: string[] }
 export interface Creative { id: string; title: string; type: string; updatedAt: string; color: string; assetUrl?: string | null }
 
 const colorHex: Record<string,string> = { peach:'#f1a66f', blue:'#6887e9', green:'#68ad78', neutral:'#6558e8' }
 function localId(prefix:string) { return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2,7)}` }
+function campaignStatus(start:string|null|undefined,end:string|null|undefined):Campaign['status'] {
+  const today=new Date().toISOString().slice(0,10)
+  if(!start&&!end)return 'Brouillon'
+  if(start&&start>today)return 'Programmée'
+  if(end&&end<today)return 'Terminée'
+  return 'Active'
+}
+function mapCampaign(row:any,creativeIds:string[]=[]):Campaign {
+  const start=row.start_date||'';const end=row.end_date||''
+  return {id:row.id,name:row.name,advertiser:row.advertiser,screens:0,start,end,status:campaignStatus(start,end),creativeIds}
+}
 function mapScreen(row:any):Screen {
   const recent = row.last_seen_at && Date.now() - new Date(row.last_seen_at).getTime() < 120000
   return { id:row.id, name:row.name, location:row.location || '', status:recent?'En ligne':'Hors ligne', lastSeen:row.last_seen_at ? new Date(row.last_seen_at).toLocaleString('fr-FR') : 'Jamais connectée', token:row.device_token, creativeIds:[] }
@@ -97,6 +108,15 @@ export const useAdManager = () => {
       if(screenError) throw screenError
       if(creativeError) throw creativeError
     }
+    const [{data:campaignRows,error:campaignError},{data:campaignCreativeRows,error:campaignCreativeError}]=await Promise.all([
+      supabase.from('campaigns').select('*').eq('organization_id',orgId).order('created_at',{ascending:false}),
+      supabase.from('campaign_creatives').select('campaign_id,creative_id').eq('organization_id',orgId)
+    ])
+    if(campaignError) throw campaignError
+    if(campaignCreativeError) throw campaignCreativeError
+    const creativeIdsByCampaign=new Map<string,string[]>()
+    for(const row of campaignCreativeRows||[]) creativeIdsByCampaign.set(row.campaign_id,[...(creativeIdsByCampaign.get(row.campaign_id)||[]),row.creative_id])
+    campaigns.value=(campaignRows||[]).map((row:any)=>mapCampaign(row,creativeIdsByCampaign.get(row.id)||[]))
     const {data:items,error:itemError}=await supabase.from('screen_playlist_items').select('screen_id,creative_id,position,starts_at,ends_at,repeat_days,daily_start,daily_end,timezone').eq('organization_id',orgId).order('position')
     if(itemError) throw itemError
     const idsByScreen=new Map<string,string[]>()
@@ -221,6 +241,22 @@ export const useAdManager = () => {
     if(error) throw error
     return data as {period_start:string;period_end:string;total_plays:number;by_screen:Array<{screen_id:string;name:string;location:string;plays:number}>;by_creative:Array<{creative_id:string;title:string;type:string;plays:number}>}
   }
-  function addCampaign(name:string,advertiser:string) { campaigns.value.unshift({id:localId('cmp'),name,advertiser,screens:1,start:new Date().toISOString().slice(0,10),end:'',status:'Brouillon'}); persist() }
-  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,cloudConnected,cloudError,loadPlaybackReport}
+  async function addCampaign(name:string,advertiser:string,start:string|null,end:string|null,creativeIds:string[]) {
+    if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour créer une campagne.')
+    const cleanName=name.trim(),cleanAdvertiser=advertiser.trim(),ids=[...new Set(creativeIds)]
+    if(!cleanName||!cleanAdvertiser) throw new Error('Renseigne le nom de la campagne et l’annonceur.')
+    if(start&&end&&end<start) throw new Error('La date de fin doit être égale ou postérieure à la date de début.')
+    const {data,error}=await supabase.rpc('create_admanager_campaign',{p_name:cleanName,p_advertiser:cleanAdvertiser,p_start_date:start||null,p_end_date:end||null,p_creative_ids:ids})
+    if(error) throw error
+    let row:any=data
+    if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
+    campaigns.value.unshift(mapCampaign(row,ids));persist()
+  }
+  async function loadCampaignReport(days:number=30) {
+    if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour consulter les campagnes.')
+    const {data,error}=await supabase.rpc('get_campaign_report',{p_days:days})
+    if(error) throw error
+    return data as {period_start:string;period_end:string;campaigns:Array<{campaign_id:string;name:string;advertiser:string;start_date:string|null;end_date:string|null;creative_count:number;screens:number;plays:number}>}
+  }
+  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
 }
