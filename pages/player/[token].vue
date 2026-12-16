@@ -9,6 +9,7 @@ const playlist=computed<PlaybackItem[]>(()=>remoteManifest.value
   ? remoteManifest.value.playlist.map(i=>({id:i.id,title:i.title,type:i.type,color:'blue',backgroundHex:i.background_color,assetUrl:i.asset_url,durationSeconds:i.duration_seconds||8}))
   : (()=>{const s=localScreen.value;const ids=s?.creativeIds?.length?s.creativeIds:(s?.creativeId?[s.creativeId]:[]);return ids.map(id=>store.creatives.value.find(c=>c.id===id)).filter((c):c is NonNullable<typeof c>=>Boolean(c)).map(c=>({id:c.id,title:c.title,type:c.type,color:c.color,assetUrl:c.assetUrl,durationSeconds:8}))})())
 const creative=computed(()=>playlist.value.length?playlist.value[currentIndex.value%playlist.value.length]:undefined)
+const videoElement=ref<HTMLVideoElement|null>(null)
 const supabase=import.meta.client?useNuxtApp().$supabase:null
 let clockTimer:ReturnType<typeof setInterval>|undefined, refreshTimer:ReturnType<typeof setInterval>|undefined, heartbeatTimer:ReturnType<typeof setInterval>|undefined, slideTimer:ReturnType<typeof setTimeout>|undefined
 function updateTime(){time.value=new Intl.DateTimeFormat('fr-FR',{hour:'2-digit',minute:'2-digit'}).format(new Date())}
@@ -24,12 +25,29 @@ async function refreshManifest(){
   } catch(e:any){cloudStatus.value=`Échec de l’appel cloud : ${e?.message||'erreur inconnue'}`}
 }
 async function heartbeat(){if(!supabase)return;try{const {error}=await supabase.rpc('heartbeat_screen',{p_device_token:String(route.params.token)});if(error&&remoteManifest.value)cloudStatus.value=`Heartbeat : ${error.message}`}catch{}}
-function scheduleSlide(){if(slideTimer)clearTimeout(slideTimer);if(!import.meta.client||playlist.value.length<2)return;const seconds=playlist.value[currentIndex.value%playlist.value.length]?.durationSeconds||8;slideTimer=setTimeout(()=>{currentIndex.value=(currentIndex.value+1)%playlist.value.length;scheduleSlide()},seconds*1000)}
+function advanceSlide(){
+  if(playlist.value.length<2){
+    if(creative.value?.assetUrl && creative.value.type==='Vidéo' && videoElement.value){
+      videoElement.value.currentTime=0
+      void videoElement.value.play().catch(()=>{})
+    }
+    return
+  }
+  currentIndex.value=(currentIndex.value+1)%playlist.value.length
+}
+function scheduleSlide(){
+  if(slideTimer)clearTimeout(slideTimer)
+  if(!import.meta.client||playlist.value.length<2)return
+  const item=playlist.value[currentIndex.value%playlist.value.length]
+  if(item?.assetUrl && item.type==='Vidéo')return
+  const seconds=item?.durationSeconds||8
+  slideTimer=setTimeout(advanceSlide,seconds*1000)
+}
 watch(()=>playlist.value.map(x=>x.id).join('|'),()=>{currentIndex.value=0;scheduleSlide()})
 watch(currentIndex,scheduleSlide)
 onMounted(async()=>{await store.hydrate();updateTime();await refreshManifest();await heartbeat();scheduleSlide();clockTimer=setInterval(updateTime,15000);refreshTimer=setInterval(refreshManifest,15000);heartbeatTimer=setInterval(heartbeat,30000)})
 onBeforeUnmount(()=>{if(clockTimer)clearInterval(clockTimer);if(refreshTimer)clearInterval(refreshTimer);if(heartbeatTimer)clearInterval(heartbeatTimer);if(slideTimer)clearTimeout(slideTimer)})
 </script>
-<template><main class="player-page"><div v-if="screen" class="player-content"><div class="player-top"><span class="player-brand"><span class="brand-mark">A</span> admanager</span><span class="player-live"><i></i>{{remoteManifest?'LECTEUR CLOUD':'APERÇU LOCAL'}}</span></div><p v-if="!remoteManifest" class="player-cloud-status">Diagnostic lecteur : {{cloudStatus}}</p><div v-if="creative" class="player-hero" :key="creative.id"><div class="player-copy"><span class="player-kicker">{{screen.location}} · {{screen.name}}</span><h1>{{creative.title}}</h1><p>{{creative.type}}<br>Diapositive {{currentIndex+1}} sur {{playlist.length}} · Passage automatique</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div><div class="player-dots"><span v-for="(_,i) in playlist" :key="i" :class="{current:i===currentIndex}"></span></div></div><div class="player-art" :class="creative.color" :style="creative.backgroundHex?{background:creative.backgroundHex}:undefined"><img v-if="creative.assetUrl && creative.type === 'Image'" class="player-media" :src="creative.assetUrl" :alt="creative.title"><video v-else-if="creative.assetUrl" class="player-media" :src="creative.assetUrl" autoplay muted playsinline></video><template v-else><div class="player-shape shape-one"></div><div class="player-shape shape-two"></div><div class="player-art-caption">{{creative.title}}<br><b>À L’AFFICHE</b></div><div class="player-spark">✦</div></template></div></div><div v-else class="player-empty"><div class="empty-screen-icon">▣</div><h1>Aucun contenu assigné</h1><p>Ouvre « Écrans », sélectionne un ou plusieurs contenus dans la playlist, puis actualise cet aperçu.</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div></div><div class="player-bottom"><span>ÉCRAN · {{screen.name.toUpperCase()}}</span><span>{{remoteManifest?'LECTURE CLOUD':cloudStatus}}</span></div></div><div v-else class="player-error"><span class="brand-mark">A</span><h1>Écran non associé</h1><p>Ce lien ne correspond à aucun écran disponible.</p><p class="player-cloud-status">{{cloudStatus}}</p></div></main></template>
+<template><main class="player-page"><div v-if="screen" class="player-content"><div class="player-top"><span class="player-brand"><span class="brand-mark">A</span> admanager</span><span class="player-live"><i></i>{{remoteManifest?'LECTEUR CLOUD':'APERÇU LOCAL'}}</span></div><p v-if="!remoteManifest" class="player-cloud-status">Diagnostic lecteur : {{cloudStatus}}</p><div v-if="creative" class="player-hero" :key="creative.id"><div class="player-copy"><span class="player-kicker">{{screen.location}} · {{screen.name}}</span><h1>{{creative.title}}</h1><p>{{creative.type}}<br>Diapositive {{currentIndex+1}} sur {{playlist.length}} · Passage automatique</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div><div class="player-dots"><span v-for="(_,i) in playlist" :key="i" :class="{current:i===currentIndex}"></span></div></div><div class="player-art" :class="creative.color" :style="creative.backgroundHex?{background:creative.backgroundHex}:undefined"><img v-if="creative.assetUrl && creative.type === 'Image'" class="player-media" :src="creative.assetUrl" :alt="creative.title"><video v-else-if="creative.assetUrl" ref="videoElement" class="player-media" :src="creative.assetUrl" autoplay muted playsinline preload="auto" @ended="advanceSlide"></video><template v-else><div class="player-shape shape-one"></div><div class="player-shape shape-two"></div><div class="player-art-caption">{{creative.title}}<br><b>À L’AFFICHE</b></div><div class="player-spark">✦</div></template></div></div><div v-else class="player-empty"><div class="empty-screen-icon">▣</div><h1>Aucun contenu assigné</h1><p>Ouvre « Écrans », sélectionne un ou plusieurs contenus dans la playlist, puis actualise cet aperçu.</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div></div><div class="player-bottom"><span>ÉCRAN · {{screen.name.toUpperCase()}}</span><span>{{remoteManifest?'LECTURE CLOUD':cloudStatus}}</span></div></div><div v-else class="player-error"><span class="brand-mark">A</span><h1>Écran non associé</h1><p>Ce lien ne correspond à aucun écran disponible.</p><p class="player-cloud-status">{{cloudStatus}}</p></div></main></template>
 <style>.player-cloud-status{font:500 10px/1.5 'DM Sans',sans-serif;color:#f4c08b;margin:8px 0;padding:8px 10px;border:1px solid #ffffff24;border-radius:6px;overflow-wrap:anywhere}.player-content>.player-cloud-status{align-self:flex-start}.player-media{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
 </style>
