@@ -252,24 +252,63 @@ export const useAdManager = () => {
     if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
     campaigns.value.unshift(mapCampaign(row,ids));persist()
   }
+  async function reloadCampaignsFromCloud() {
+    if(!supabase||!cloudConnected.value||!organizationId.value) throw new Error('Connexion Supabase indisponible.')
+    const orgId=organizationId.value
+    const [{data:rows,error:campaignError},{data:links,error:linksError}]=await Promise.all([
+      supabase.from('campaigns').select('*').eq('organization_id',orgId).order('created_at',{ascending:false}),
+      supabase.from('campaign_creatives').select('campaign_id,creative_id').eq('organization_id',orgId)
+    ])
+    if(campaignError) throw campaignError
+    if(linksError) throw linksError
+    const idsByCampaign=new Map<string,string[]>()
+    for(const link of links||[]) idsByCampaign.set(link.campaign_id,[...(idsByCampaign.get(link.campaign_id)||[]),link.creative_id])
+    campaigns.value=(rows||[]).map((row:any)=>mapCampaign(row,idsByCampaign.get(row.id)||[]))
+    persist()
+  }
+  function isAmbiguousFetchFailure(error:any) {
+    return error instanceof TypeError || /failed to fetch|networkerror|network request failed/i.test(String(error?.message||error||''))
+  }
   async function updateCampaign(campaignId:string,name:string,advertiser:string,start:string|null,end:string|null,creativeIds:string[]) {
     if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour modifier une campagne.')
     const cleanName=name.trim(),cleanAdvertiser=advertiser.trim(),ids=[...new Set(creativeIds)]
     if(!cleanName||!cleanAdvertiser) throw new Error('Renseigne le nom de la campagne et l’annonceur.')
     if(start&&end&&end<start) throw new Error('La date de fin doit être égale ou postérieure à la date de début.')
-    const {data,error}=await supabase.rpc('update_admanager_campaign',{p_campaign_id:campaignId,p_name:cleanName,p_advertiser:cleanAdvertiser,p_start_date:start||null,p_end_date:end||null,p_creative_ids:ids})
-    if(error) throw error
-    let row:any=data
-    if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
-    campaigns.value=campaigns.value.map(c=>c.id===campaignId?mapCampaign(row,ids):c)
-    persist()
+    try {
+      const {data,error}=await supabase.rpc('update_admanager_campaign',{p_campaign_id:campaignId,p_name:cleanName,p_advertiser:cleanAdvertiser,p_start_date:start||null,p_end_date:end||null,p_creative_ids:ids})
+      if(error) throw error
+      let row:any=data
+      if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
+      campaigns.value=campaigns.value.map(c=>c.id===campaignId?mapCampaign(row,ids):c)
+      persist()
+    } catch(error:any) {
+      if(isAmbiguousFetchFailure(error)) {
+        try {
+          await reloadCampaignsFromCloud()
+          const saved=campaigns.value.find(c=>c.id===campaignId)
+          const sameIds=(saved?.creativeIds||[]).slice().sort().join('|')===ids.slice().sort().join('|')
+          if(saved&&saved.name===cleanName&&saved.advertiser===cleanAdvertiser&&(saved.start||null)===(start||null)&&(saved.end||null)===(end||null)&&sameIds) return
+        } catch { /* Keep the original network error if reconciliation also fails. */ }
+      }
+      throw error
+    }
   }
   async function deleteCampaign(campaignId:string) {
     if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour supprimer une campagne.')
-    const {error}=await supabase.rpc('delete_admanager_campaign',{p_campaign_id:campaignId})
-    if(error) throw error
-    campaigns.value=campaigns.value.filter(c=>c.id!==campaignId)
-    persist()
+    try {
+      const {error}=await supabase.rpc('delete_admanager_campaign',{p_campaign_id:campaignId})
+      if(error) throw error
+      campaigns.value=campaigns.value.filter(c=>c.id!==campaignId)
+      persist()
+    } catch(error:any) {
+      if(isAmbiguousFetchFailure(error)) {
+        try {
+          await reloadCampaignsFromCloud()
+          if(!campaigns.value.some(c=>c.id===campaignId)) return
+        } catch { /* Keep the original network error if reconciliation also fails. */ }
+      }
+      throw error
+    }
   }
 
   async function loadCampaignReport(days:number=30) {
@@ -278,5 +317,5 @@ export const useAdManager = () => {
     if(error) throw error
     return data as {period_start:string;period_end:string;campaigns:Array<{campaign_id:string;name:string;advertiser:string;start_date:string|null;end_date:string|null;creative_count:number;screens:number;plays:number}>}
   }
-  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,updateCampaign,deleteCampaign,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
+  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,updateCampaign,deleteCampaign,reloadCampaignsFromCloud,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
 }

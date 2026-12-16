@@ -31,14 +31,14 @@ async function submit(){
     else await addCampaign(name.value,advertiser.value,startDate.value||null,endDate.value||null,selectedCreativeIds.value)
     modalOpen.value=false;resetForm();await refreshStats()
   }
-  catch(e:any){formError.value=e?.message||'Impossible d’enregistrer la campagne.'}
+  catch(e:any){const message=String(e?.message||'');formError.value=/failed to fetch|networkerror|network request failed/i.test(message)?'Réponse réseau interrompue. Vérifiez la campagne après rechargement avant de réessayer.':message||'Impossible d’enregistrer la campagne.'}
   finally{saving.value=false}
 }
 async function removeCampaign(campaign:CampaignView){
   if(!window.confirm(`Supprimer la campagne « ${campaign.name} » ? Cette action est définitive.`))return
   pageError.value=''
   try{await deleteCampaign(campaign.id);await refreshStats()}
-  catch(e:any){pageError.value=e?.message||'Impossible de supprimer la campagne.'}
+  catch(e:any){const message=String(e?.message||'');pageError.value=/failed to fetch|networkerror|network request failed/i.test(message)?'Réponse réseau interrompue. Rechargez la page et vérifiez la campagne avant de réessayer.':message||'Impossible de supprimer la campagne.'}
 }
 onMounted(initialize)
 watch(periodDays,refreshStats)
