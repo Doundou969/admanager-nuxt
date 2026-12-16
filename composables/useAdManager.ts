@@ -252,11 +252,31 @@ export const useAdManager = () => {
     if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
     campaigns.value.unshift(mapCampaign(row,ids));persist()
   }
+  async function updateCampaign(campaignId:string,name:string,advertiser:string,start:string|null,end:string|null,creativeIds:string[]) {
+    if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour modifier une campagne.')
+    const cleanName=name.trim(),cleanAdvertiser=advertiser.trim(),ids=[...new Set(creativeIds)]
+    if(!cleanName||!cleanAdvertiser) throw new Error('Renseigne le nom de la campagne et l’annonceur.')
+    if(start&&end&&end<start) throw new Error('La date de fin doit être égale ou postérieure à la date de début.')
+    const {data,error}=await supabase.rpc('update_admanager_campaign',{p_campaign_id:campaignId,p_name:cleanName,p_advertiser:cleanAdvertiser,p_start_date:start||null,p_end_date:end||null,p_creative_ids:ids})
+    if(error) throw error
+    let row:any=data
+    if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
+    campaigns.value=campaigns.value.map(c=>c.id===campaignId?mapCampaign(row,ids):c)
+    persist()
+  }
+  async function deleteCampaign(campaignId:string) {
+    if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour supprimer une campagne.')
+    const {error}=await supabase.rpc('delete_admanager_campaign',{p_campaign_id:campaignId})
+    if(error) throw error
+    campaigns.value=campaigns.value.filter(c=>c.id!==campaignId)
+    persist()
+  }
+
   async function loadCampaignReport(days:number=30) {
     if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour consulter les campagnes.')
     const {data,error}=await supabase.rpc('get_campaign_report',{p_days:days})
     if(error) throw error
     return data as {period_start:string;period_end:string;campaigns:Array<{campaign_id:string;name:string;advertiser:string;start_date:string|null;end_date:string|null;creative_count:number;screens:number;plays:number}>}
   }
-  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
+  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,updateCampaign,deleteCampaign,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
 }
