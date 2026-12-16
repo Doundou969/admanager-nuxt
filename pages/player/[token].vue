@@ -25,11 +25,24 @@ async function refreshManifest(){
   } catch(e:any){cloudStatus.value=`Échec de l’appel cloud : ${e?.message||'erreur inconnue'}`}
 }
 async function heartbeat(){if(!supabase)return;try{const {error}=await supabase.rpc('heartbeat_screen',{p_device_token:String(route.params.token)});if(error&&remoteManifest.value)cloudStatus.value=`Heartbeat : ${error.message}`}catch{}}
+async function recordPlayback(creativeId:string){
+  if(!import.meta.client||!supabase||!remoteManifest.value)return
+  try {
+    const {error}=await supabase.rpc('record_screen_playback',{p_device_token:String(route.params.token),p_creative_id:creativeId})
+    if(error) console.warn('AdManager playback report:',error.message)
+  } catch(error) { console.warn('AdManager playback report indisponible:',error) }
+}
+watch(()=>`${currentIndex.value}:${remoteManifest.value?.playlist.map(item=>item.id).join('|')||''}`,()=>{
+  const item=playlist.value[currentIndex.value%Math.max(playlist.value.length,1)]
+  if(item&&remoteManifest.value) void recordPlayback(item.id)
+})
 function advanceSlide(){
   if(playlist.value.length<2){
-    if(creative.value?.assetUrl && creative.value.type==='Vidéo' && videoElement.value){
+    const current=creative.value
+    if(current?.assetUrl && current.type==='Vidéo' && videoElement.value){
       videoElement.value.currentTime=0
       void videoElement.value.play().catch(()=>{})
+      void recordPlayback(current.id)
     }
     return
   }

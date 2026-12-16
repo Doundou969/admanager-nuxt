@@ -4,9 +4,10 @@ const nav = [
   { label: 'Vue d’ensemble', to: '/', icon: '▦' },
   { label: 'Écrans', to: '/screens', icon: '▣' },
   { label: 'Studio', to: '/studio', icon: '✦' },
-  { label: 'Campagnes', to: '/campaigns', icon: '◉' }
+  { label: 'Campagnes', to: '/campaigns', icon: '◉' },
+  { label: 'Rapports', to: '/reports', icon: '▤' }
 ]
-const pageTitle = computed(() => ({ '/': 'Vue d’ensemble', '/screens': 'Mes écrans', '/studio': 'Studio de création', '/campaigns': 'Campagnes' }[route.path] || 'AdManager Player'))
+const pageTitle = computed(() => ({ '/': 'Vue d’ensemble', '/screens': 'Mes écrans', '/studio': 'Studio de création', '/campaigns': 'Campagnes', '/reports': 'Rapports de diffusion' }[route.path] || 'AdManager Player'))
 const hasSupabase = ref(false)
 const nuxtApp = useNuxtApp()
 onMounted(() => { hasSupabase.value = Boolean(nuxtApp.$supabase) })

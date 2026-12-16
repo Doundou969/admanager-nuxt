@@ -215,6 +215,12 @@ export const useAdManager = () => {
     }
     creatives.value.unshift({id:localId('cr'),title,type,updatedAt:'À l’instant',color}); persist()
   }
+  async function loadPlaybackReport(days:number=7) {
+    if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour consulter les rapports.')
+    const {data,error}=await supabase.rpc('get_playback_report',{p_days:days})
+    if(error) throw error
+    return data as {period_start:string;period_end:string;total_plays:number;by_screen:Array<{screen_id:string;name:string;location:string;plays:number}>;by_creative:Array<{creative_id:string;title:string;type:string;plays:number}>}
+  }
   function addCampaign(name:string,advertiser:string) { campaigns.value.unshift({id:localId('cmp'),name,advertiser,screens:1,start:new Date().toISOString().slice(0,10),end:'',status:'Brouillon'}); persist() }
-  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,cloudConnected,cloudError}
+  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,cloudConnected,cloudError,loadPlaybackReport}
 }
