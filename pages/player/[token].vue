@@ -114,6 +114,11 @@ onBeforeUnmount(()=>{document.removeEventListener('fullscreenchange',syncFullscr
 .player-controls-hidden .player-top,.player-controls-hidden .player-bottom{opacity:0;pointer-events:none}
 .player-copy .player-title{all:initial;box-sizing:border-box;position:relative;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;flex:0 1 auto;width:100%;max-width:100%;max-height:2.3em;margin:6px 0;overflow:hidden;overflow-wrap:anywhere;word-break:normal;white-space:normal;text-align:left;color:#fff;font-family:inherit;font-size:clamp(18px,3vw,36px);font-weight:750;line-height:1.12;letter-spacing:0;word-spacing:normal;text-shadow:none;text-transform:none;transform:none;animation:none}
 .player-fit-button{flex:none;min-height:44px;padding:9px 11px;border:1px solid #ffffff55;border-radius:10px;background:#ffffff12;color:#fff;font-family:inherit;font-size:12px;font-weight:600;line-height:1.1;cursor:pointer;white-space:nowrap;touch-action:manipulation}
+/* Immersive playback: once the fullscreen controls fade, devote the viewport to the creative. */
+.player-controls-hidden .player-content{gap:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+.player-controls-hidden .player-hero{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0}
+.player-controls-hidden .player-copy{display:none}
+.player-controls-hidden .player-art{width:100%;height:100%;border-radius:0}
 @media(max-width:760px) and (orientation:portrait){
   .player-content{gap:8px;padding: max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
   .player-top{min-height:44px;gap:7px}.player-brand{font-size:13px}.player-live{display:none}
