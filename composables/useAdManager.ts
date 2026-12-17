@@ -196,16 +196,21 @@ export const useAdManager = () => {
     if (!supabase || !cloudConnected.value || !organizationId.value) {
       throw new Error('Connecte-toi à Supabase avant d’envoyer un média.')
     }
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4']
-    if (!allowed.includes(file.type)) throw new Error('Format non pris en charge. Utilise JPG, PNG, WebP ou MP4.')
+    const supportedMimeTypes = new Set(['image/jpeg','image/png','image/webp','image/gif','image/avif','video/mp4','video/webm'])
+    const extension = file.name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || ''
+    const mimeByExtension:Record<string,string> = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',avif:'image/avif',mp4:'video/mp4',webm:'video/webm'}
+    const reportedMime = String(file.type || '').toLowerCase()
+    const genericMime = !reportedMime || reportedMime === 'application/octet-stream' || reportedMime === 'binary/octet-stream'
+    const mimeType = genericMime ? mimeByExtension[extension] : (supportedMimeTypes.has(reportedMime) ? reportedMime : '')
+    if (!mimeType) throw new Error('Format non pris en charge. Images : JPG, PNG, WebP, GIF ou AVIF. Vidéos : MP4 ou WebM. Convertis HEIC/MOV en JPG/MP4.')
     if (file.size > 50 * 1024 * 1024) throw new Error('Le fichier dépasse la limite de 50 Mo.')
 
-    const isVideo = file.type === 'video/mp4'
+    const isVideo = mimeType.startsWith('video/')
     const baseName = file.name.replace(/\.[^.]+$/, '').trim() || 'Nouveau média'
     const safeName = file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(-100) || 'media'
     const objectPath = `${organizationId.value}/${localId('asset')}-${safeName}`
     const bucket = supabase.storage.from('admanager-media')
-    const { error: uploadError } = await bucket.upload(objectPath, file, { contentType: file.type, upsert: false })
+    const { error: uploadError } = await bucket.upload(objectPath, file, { contentType: mimeType, upsert: false })
     if (uploadError) throw uploadError
 
     const { data: publicData } = bucket.getPublicUrl(objectPath)
