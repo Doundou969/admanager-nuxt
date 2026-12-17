@@ -17,6 +17,15 @@ const item2Price = ref('3 000 F')
 const item3 = ref('Jus de bissap')
 const item3Price = ref('800 F')
 const accent = ref('#d7654a')
+type BackgroundMode = 'template' | 'color' | 'image'
+const backgroundMode = ref<BackgroundMode>('template')
+const backgroundColor = ref('#fff7ed')
+const backgroundImage = ref<HTMLImageElement | null>(null)
+const backgroundFileName = ref('')
+const backgroundFit = ref<'cover' | 'contain'>('cover')
+const overlayOpacity = ref(28)
+const backgroundError = ref('')
+let backgroundObjectUrl = ''
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const uploadBusy = ref(false)
 const uploadMessage = ref('')
@@ -53,11 +62,47 @@ function chooseTemplate(id: TemplateId) {
   if (!selected) return
   templateId.value = id
   accent.value = selected.accent
+  backgroundColor.value = selected.background
   headline.value = selected.defaultHeadline
   subtitle.value = selected.defaultSubtitle
   if (selected.defaultPrice) price.value = selected.defaultPrice
   uploadMessage.value = ''
 }
+async function onBackgroundSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  backgroundError.value = ''
+  const allowed = /\.(?:jpe?g|png|webp|gif|avif)$/i.test(file.name)
+  if (!(file.type.startsWith('image/') || allowed)) {
+    backgroundError.value = 'Choisis une image JPG, PNG, WebP, GIF ou AVIF.'
+    return
+  }
+  if (file.size > 50 * 1024 * 1024) {
+    backgroundError.value = 'Cette image dépasse la limite de 50 Mo.'
+    return
+  }
+  const nextUrl = URL.createObjectURL(file)
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image()
+      element.onload = () => resolve(element)
+      element.onerror = () => reject(new Error('Impossible de lire cette image. Essaie un autre fichier.'))
+      element.src = nextUrl
+    })
+    if (backgroundObjectUrl) URL.revokeObjectURL(backgroundObjectUrl)
+    backgroundObjectUrl = nextUrl
+    backgroundImage.value = image
+    backgroundFileName.value = file.name
+    backgroundMode.value = 'image'
+  } catch (error: any) {
+    URL.revokeObjectURL(nextUrl)
+    backgroundError.value = error?.message || 'Impossible de charger cette image.'
+  }
+}
+onUnmounted(() => { if (backgroundObjectUrl) URL.revokeObjectURL(backgroundObjectUrl) })
+
 function isImageCreative(creative: { type?: string; assetUrl?: string | null }) {
   const type = String(creative.type || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   return type.includes('image') || /\.(?:jpe?g|png|webp|gif|avif)(?:$|[?#])/i.test(creative.assetUrl || '')
@@ -95,8 +140,24 @@ function drawPreview() {
   const template = templates.find(item => item.id === templateId.value)
   const kind = template?.kind || 'menu'
 
-  ctx.fillStyle = template?.background || (kind === 'welcome' ? '#f1f5ed' : cream)
+  const baseBackground = backgroundMode.value === 'color'
+    ? backgroundColor.value
+    : (template?.background || (kind === 'welcome' ? '#f1f5ed' : cream))
+  ctx.fillStyle = baseBackground
   ctx.fillRect(0, 0, W, H)
+  if (backgroundMode.value === 'image' && backgroundImage.value) {
+    const image = backgroundImage.value
+    const scale = backgroundFit.value === 'cover'
+      ? Math.max(W / image.naturalWidth, H / image.naturalHeight)
+      : Math.min(W / image.naturalWidth, H / image.naturalHeight)
+    const drawWidth = image.naturalWidth * scale
+    const drawHeight = image.naturalHeight * scale
+    ctx.drawImage(image, (W - drawWidth) / 2, (H - drawHeight) / 2, drawWidth, drawHeight)
+    if (overlayOpacity.value > 0) {
+      ctx.fillStyle = `rgba(255, 248, 237, ${overlayOpacity.value / 100})`
+      ctx.fillRect(0, 0, W, H)
+    }
+  }
   // Decorative corner shapes keep the design readable while giving each template a distinct look.
   ctx.fillStyle = accent.value
   ctx.globalAlpha = 0.12
@@ -174,7 +235,7 @@ function drawPreview() {
     ctx.fillText('AU PLAISIR DE VOUS VOIR', W / 2, H - pad * 0.7)
   }
 }
-watch([templateId, orientation, businessName, headline, subtitle, price, item1, item1Price, item2, item2Price, item3, item3Price, accent], () => nextTick(drawPreview))
+watch([templateId, orientation, businessName, headline, subtitle, price, item1, item1Price, item2, item2Price, item3, item3Price, accent, backgroundMode, backgroundColor, backgroundImage, backgroundFit, overlayOpacity], () => nextTick(drawPreview))
 onMounted(async () => { await hydrate(); await nextTick(); drawPreview() })
 
 async function saveDesign() {
@@ -229,6 +290,10 @@ async function onMediaSelected(event: Event) {
           <label class="field-label">Nom de l’établissement<input v-model="businessName" maxlength="40" placeholder="Ex. Chez Nous"></label>
           <label class="field-label">Titre principal<input v-model="headline" maxlength="70" placeholder="Le menu du jour"></label>
           <label class="field-label">Texte secondaire<input v-model="subtitle" maxlength="90" placeholder="Une phrase courte"></label>
+          <div class="background-panel"><div class="field-divider">ARRIÈRE-PLAN</div><div class="background-mode-buttons" role="group" aria-label="Type d’arrière-plan"><button type="button" :class="{ active: backgroundMode === 'template' }" @click="backgroundMode = 'template'; backgroundError = ''">Modèle</button><button type="button" :class="{ active: backgroundMode === 'color' }" @click="backgroundMode = 'color'; backgroundError = ''">Couleur</button><button type="button" :class="{ active: backgroundMode === 'image' }" @click="backgroundMode = 'image'; backgroundError = ''">Photo</button></div>
+            <p v-if="backgroundMode === 'template'" class="background-help">Garde le fond prévu pour ce modèle.</p>
+            <label v-if="backgroundMode === 'color'" class="field-label background-color-field">Choisir une couleur<input v-model="backgroundColor" type="color" aria-label="Couleur de fond"></label>
+            <template v-if="backgroundMode === 'image'"><label class="background-file-button">{{ backgroundFileName || '＋ Choisir une photo depuis le téléphone' }}<input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.avif,image/jpeg,image/png,image/webp,image/gif,image/avif" @change="onBackgroundSelected"></label><p class="background-help">La photo est intégrée au visuel PNG lors de l’enregistrement. GIF : première image utilisée.</p><div v-if="backgroundImage" class="background-image-options"><label class="field-label">Affichage<select v-model="backgroundFit"><option value="cover">Remplir (recadrer si besoin)</option><option value="contain">Ajuster (sans recadrage)</option></select></label><label class="field-label">Voile clair · {{ overlayOpacity }} %<input v-model.number="overlayOpacity" type="range" min="0" max="75" step="5"></label></div><p v-if="backgroundError" class="background-error" role="alert">{{ backgroundError }}</p></template></div>
           <template v-if="templateId === 'menu'"><div class="field-divider">PLATS ET PRIX</div><div class="menu-edit-row"><input v-model="item1" aria-label="Nom du plat 1" maxlength="32" placeholder="Plat 1"><input v-model="item1Price" aria-label="Prix du plat 1" maxlength="18" placeholder="Prix"></div><div class="menu-edit-row"><input v-model="item2" aria-label="Nom du plat 2" maxlength="32" placeholder="Plat 2"><input v-model="item2Price" aria-label="Prix du plat 2" maxlength="18" placeholder="Prix"></div><div class="menu-edit-row"><input v-model="item3" aria-label="Nom du plat 3" maxlength="32" placeholder="Plat 3"><input v-model="item3Price" aria-label="Prix du plat 3" maxlength="18" placeholder="Prix"></div></template>
           <label v-if="templateId === 'promotion'" class="field-label">Prix ou texte de l’offre<input v-model="price" maxlength="32" placeholder="Ex. -20 %"></label>
           <div class="field-label">Couleur d’accent<div class="color-picker"><button v-for="color in colorChoices" :key="color" type="button" class="color-swatch" :class="{ chosen: accent === color }" :style="{ backgroundColor: color }" :aria-label="`Choisir la couleur ${color}`" :aria-pressed="accent === color" @click="accent = color"></button></div></div>
@@ -254,8 +319,10 @@ async function onMediaSelected(event: Event) {
 .template-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0 24px}.template-option{position:relative;display:flex;align-items:center;gap:11px;min-width:0;padding:13px;border:1px solid #e8e9ee;border-radius:12px;background:#fff;text-align:left;cursor:pointer}.template-option.selected{border-color:#796cf0;background:#f9f8ff;box-shadow:0 0 0 2px #796cf01a}.template-icon{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:10px;background:#f0edff;color:#6558e8;font-size:18px}.template-option strong,.template-option small{display:block}.template-option strong{font-size:13px;color:#292d38}.template-option small{margin-top:4px;color:#7b8190;font-size:10px;line-height:1.4}.selected-check{margin-left:auto;color:#6558e8;font-weight:800}.customize-heading{justify-content:flex-start;padding-top:18px;border-top:1px solid #ececf1}
 .editor-layout{display:grid;grid-template-columns:minmax(250px,.72fr) minmax(0,1.28fr);gap:22px;margin-top:18px}.editor-fields{display:flex;flex-direction:column;gap:12px}.field-label{display:flex;flex-direction:column;gap:6px;color:#454a58;font-size:11px;font-weight:700}.field-label>input,.menu-edit-row input{box-sizing:border-box;width:100%;min-width:0;height:40px;padding:0 11px;border:1px solid #e2e4ea;border-radius:9px;background:#fff;color:#282c36;font:400 13px system-ui,sans-serif;outline:none}.field-label>input:focus,.menu-edit-row input:focus{border-color:#7568ea;box-shadow:0 0 0 3px #7568ea1a}.field-divider{margin:3px 0 -4px;color:#858b99;font-size:9px;font-weight:800;letter-spacing:.08em}.menu-edit-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,.48fr);gap:8px}.color-picker{display:flex;gap:9px;padding:3px}.color-swatch{width:25px;height:25px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #d8dae1;cursor:pointer}.color-swatch.chosen{box-shadow:0 0 0 2px #6558e8}.save-design{justify-content:center;margin-top:4px;min-height:44px}.save-design:disabled{opacity:.55;cursor:not-allowed}.connection-note{margin:-5px 0 0;color:#8a6b39;font-size:10px}.preview-column{min-width:0}.preview-label{display:flex;justify-content:space-between;gap:8px;margin-bottom:8px;color:#777d8c;font-size:9px;font-weight:800;letter-spacing:.05em}.canvas-frame{display:flex;align-items:center;justify-content:center;min-height:330px;max-height:510px;padding:14px;border:1px solid #e7e8ed;border-radius:14px;background:radial-gradient(#e6e7ec 1px,transparent 1px),#f4f5f8;background-size:12px 12px;overflow:hidden}.canvas-frame canvas{display:block;max-width:100%;max-height:470px;width:auto;height:auto;object-fit:contain;border-radius:5px;box-shadow:0 8px 24px #1c203025}.canvas-frame.landscape canvas{width:min(100%,720px);height:auto;aspect-ratio:16/9}.canvas-frame.portrait canvas{height:min(460px,65vh);width:auto;aspect-ratio:9/16}.preview-footnote{margin:8px 0 0;color:#808593;font-size:10px;line-height:1.5}.upload-feedback{margin:12px 0 20px;color:#6558e8;font-size:11px}.upload-feedback.error{color:#bd5f4c}.upload-feedback.upload-hint{color:#737b89}.library-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:25px 0 12px}.library-heading>div:first-child{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}.library-heading p{margin:0}.search-box.compact{display:flex;align-items:center;gap:6px;width:min(220px,45%);height:36px;padding:0 10px;border:1px solid #e5e6eb;border-radius:9px;color:#767c89}.search-box.compact input{width:100%;border:0;outline:0;background:transparent;font:400 12px system-ui,sans-serif}.library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}.library-card{overflow:hidden;border:1px solid #e7e8ed;border-radius:13px;background:#fff}.library-art{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;height:140px;padding:14px;overflow:hidden;color:#fff;text-align:center}.library-art.peach{background:#f1a66f}.library-art.blue{background:#6887e9}.library-art.green{background:#68ad78}.library-art.neutral{background:#6558e8}.library-art-mark{font-size:20px}.library-art strong{font-size:13px}.library-art small{font-size:8px;letter-spacing:.08em}.library-art:has(.library-media){padding:0}.library-media{width:100%;height:100%;object-fit:contain;background:#17151d}.library-meta{padding:11px}.library-meta strong,.library-meta small{display:block}.library-meta strong{overflow:hidden;color:#2d313b;font-size:12px;text-overflow:ellipsis;white-space:nowrap}.library-meta small{margin-top:4px;color:#858a97;font-size:10px}.library-empty{padding:24px;border:1px dashed #dfe1e8;border-radius:12px;color:#747989;font-size:12px;text-align:center}
 
+.background-panel{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid #e8e9ef;border-radius:11px;background:#fafaff}.background-mode-buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:3px;border-radius:9px;background:#f0f1f5}.background-mode-buttons button{border:0;border-radius:7px;padding:8px 5px;background:transparent;color:#707686;font:600 11px system-ui,sans-serif;cursor:pointer}.background-mode-buttons button.active{background:#fff;color:#5143d6;box-shadow:0 1px 4px #20243a16}.background-help{margin:0;color:#7b8190;font-size:10px;line-height:1.45}.background-color-field input[type=color]{width:100%;height:38px;padding:3px;border:1px solid #e2e4ea;border-radius:8px;background:#fff}.background-file-button{position:relative;display:block;overflow:hidden;padding:11px;border:1px dashed #aaa2f0;border-radius:9px;background:#f7f6ff;color:#5547db;font-size:11px;font-weight:700;text-align:center;cursor:pointer}.background-file-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.background-image-options{display:grid;gap:9px}.background-image-options select{height:36px;padding:0 8px;border:1px solid #e2e4ea;border-radius:8px;background:white;color:#454a58;font:400 11px system-ui,sans-serif}.background-image-options input[type=range]{width:100%;accent-color:#6558e8}.background-error{margin:0;color:#bd5f4c;font-size:10px}
 .template-gallery-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 12px}.template-categories{display:flex;gap:6px;overflow-x:auto;padding:2px}.template-categories button{flex:none;padding:8px 11px;border:1px solid transparent;border-radius:18px;background:#f4f5f8;color:#656b79;font:600 11px system-ui,sans-serif;cursor:pointer}.template-categories button.active{border-color:#dedaff;background:#f3f1ff;color:#5547db}.template-search{display:flex;align-items:center;gap:7px;flex:none;width:220px;height:36px;padding:0 10px;border:1px solid #e5e6eb;border-radius:9px;color:#777d89}.template-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;font:400 11px system-ui,sans-serif}.template-gallery{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.template-option{display:flex;flex-direction:column;align-items:stretch;gap:9px;min-width:0;padding:9px;border:1px solid #e8e9ee;border-radius:12px;background:#fff;text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s,transform .15s}.template-option:hover{transform:translateY(-1px);border-color:#bbb4fb}.template-option.selected{border-color:#796cf0;background:#fcfbff;box-shadow:0 0 0 2px #796cf01a}.template-thumb{position:relative;display:block;overflow:hidden;height:86px;border-radius:8px;background:var(--template-background);color:var(--template-accent)}.template-thumb:before{position:absolute;top:12px;left:12px;width:5px;height:23px;border-radius:5px;background:var(--template-accent);content:''}.template-thumb i,.template-thumb b,.template-thumb em{position:absolute;left:25px;display:block;height:5px;border-radius:5px;background:#3333}.template-thumb i{top:17px;width:40%}.template-thumb b{top:33px;width:68%;height:20px;border-radius:4px;background:var(--template-accent);opacity:.85}.template-thumb em{top:61px;width:52%;height:4px}.template-thumb small{position:absolute;right:10px;bottom:7px;display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:var(--template-accent);color:#fff;font-size:13px;font-weight:800}.template-thumb.promotion b{left:12px;width:74%;height:27px}.template-thumb.welcome i{top:20px;left:50%;width:54%;transform:translateX(-50%)}.template-thumb.welcome b{top:37px;left:50%;width:62%;height:14px;transform:translateX(-50%)}.template-thumb.welcome em{top:59px;left:50%;width:40%;transform:translateX(-50%)}.template-copy{display:block;min-width:0;padding:0 2px}.template-copy strong,.template-copy small{display:block}.template-copy strong{overflow:hidden;color:#303440;font-size:11px;text-overflow:ellipsis;white-space:nowrap}.template-copy small{display:-webkit-box;overflow:hidden;margin-top:4px;color:#7b8190;font-size:9px;line-height:1.4;-webkit-box-orient:vertical;-webkit-line-clamp:2}.template-gallery .selected-check{position:absolute;top:15px;right:15px;display:grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#6558e8;color:#fff;font-size:12px}.template-no-results{grid-column:1/-1;padding:18px;color:#777d89;text-align:center;font-size:12px}.gallery-count{margin:8px 0 22px;color:#858b98;font-size:10px}.template-option{position:relative}
 @media(max-width:900px){.template-gallery{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:760px){.template-gallery-tools{align-items:stretch;flex-direction:column}.template-search{box-sizing:border-box;width:100%}.template-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}.studio-heading{flex-direction:column;gap:12px}.template-picker{grid-template-columns:1fr}.template-option{padding:10px}.editor-layout{grid-template-columns:1fr}.studio-editor-card{padding:15px}.editor-heading{align-items:flex-start;flex-wrap:wrap}.orientation-switch{margin-left:44px}.canvas-frame{min-height:260px;padding:9px}.canvas-frame.landscape canvas{width:100%}.canvas-frame.portrait canvas{height:min(420px,58vh)}.library-heading{align-items:flex-start;flex-direction:column}.search-box.compact{width:100%;box-sizing:border-box}.library-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.background-panel{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid #e8e9ef;border-radius:11px;background:#fafaff}.background-mode-buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:3px;border-radius:9px;background:#f0f1f5}.background-mode-buttons button{border:0;border-radius:7px;padding:8px 5px;background:transparent;color:#707686;font:600 11px system-ui,sans-serif;cursor:pointer}.background-mode-buttons button.active{background:#fff;color:#5143d6;box-shadow:0 1px 4px #20243a16}.background-help{margin:0;color:#7b8190;font-size:10px;line-height:1.45}.background-color-field input[type=color]{width:100%;height:38px;padding:3px;border:1px solid #e2e4ea;border-radius:8px;background:#fff}.background-file-button{position:relative;display:block;overflow:hidden;padding:11px;border:1px dashed #aaa2f0;border-radius:9px;background:#f7f6ff;color:#5547db;font-size:11px;font-weight:700;text-align:center;cursor:pointer}.background-file-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.background-image-options{display:grid;gap:9px}.background-image-options select{height:36px;padding:0 8px;border:1px solid #e2e4ea;border-radius:8px;background:white;color:#454a58;font:400 11px system-ui,sans-serif}.background-image-options input[type=range]{width:100%;accent-color:#6558e8}.background-error{margin:0;color:#bd5f4c;font-size:10px}
+.template-gallery-tools{align-items:stretch;flex-direction:column}.template-search{box-sizing:border-box;width:100%}.template-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}.studio-heading{flex-direction:column;gap:12px}.template-picker{grid-template-columns:1fr}.template-option{padding:10px}.editor-layout{grid-template-columns:1fr}.studio-editor-card{padding:15px}.editor-heading{align-items:flex-start;flex-wrap:wrap}.orientation-switch{margin-left:44px}.canvas-frame{min-height:260px;padding:9px}.canvas-frame.landscape canvas{width:100%}.canvas-frame.portrait canvas{height:min(420px,58vh)}.library-heading{align-items:flex-start;flex-direction:column}.search-box.compact{width:100%;box-sizing:border-box}.library-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:380px){.library-grid{grid-template-columns:1fr}.orientation-switch{margin-left:0}.orientation-switch button{padding:7px}}
 </style>
