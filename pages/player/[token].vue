@@ -13,13 +13,21 @@ function normalizedMediaType(type:string){return String(type||'').normalize('NFD
 function isImage(item:PlaybackItem){const type=normalizedMediaType(item.type),url=item.assetUrl||'';return type.includes('image')||/\.(?:jpe?g|png|webp|gif|avif|bmp)(?:$|[?#])/i.test(url)}
 function isVideo(item:PlaybackItem){const type=normalizedMediaType(item.type),url=item.assetUrl||'';return type.includes('video')||/\.(?:mp4|m4v|webm|ogv|mov)(?:$|[?#])/i.test(url)}
 watch(()=>creative.value?.id,()=>{mediaError.value=''})
-const videoElement=ref<HTMLVideoElement|null>(null), playerRoot=ref<HTMLElement|null>(null), isFullscreen=ref(false), fullscreenError=ref(''), mediaError=ref('')
+const videoElement=ref<HTMLVideoElement|null>(null), playerRoot=ref<HTMLElement|null>(null), isFullscreen=ref(false), fullscreenError=ref(''), mediaError=ref(''), mediaFit=ref<'contain'|'cover'>('contain'), controlsVisible=ref(true)
 const supabase=import.meta.client?useNuxtApp().$supabase:null
-let clockTimer:ReturnType<typeof setInterval>|undefined, refreshTimer:ReturnType<typeof setInterval>|undefined, heartbeatTimer:ReturnType<typeof setInterval>|undefined, slideTimer:ReturnType<typeof setTimeout>|undefined
+let clockTimer:ReturnType<typeof setInterval>|undefined, refreshTimer:ReturnType<typeof setInterval>|undefined, heartbeatTimer:ReturnType<typeof setInterval>|undefined, slideTimer:ReturnType<typeof setTimeout>|undefined, controlsTimer:ReturnType<typeof setTimeout>|undefined
+function toggleMediaFit(){mediaFit.value=mediaFit.value==='contain'?'cover':'contain'}
+function showControls(){
+  controlsVisible.value=true
+  if(controlsTimer)clearTimeout(controlsTimer)
+  if(isFullscreen.value)controlsTimer=setTimeout(()=>{controlsVisible.value=false},3500)
+}
 function syncFullscreen(){
   if(!import.meta.client)return
   const doc=document as Document&{webkitFullscreenElement?:Element|null}
   isFullscreen.value=Boolean(doc.fullscreenElement||doc.webkitFullscreenElement)
+  if(isFullscreen.value)showControls()
+  else{if(controlsTimer)clearTimeout(controlsTimer);controlsVisible.value=true}
 }
 async function toggleFullscreen(){
   if(!import.meta.client)return
@@ -61,7 +69,7 @@ watch(()=>`${currentIndex.value}:${remoteManifest.value?.playlist.map(item=>item
 function advanceSlide(){
   if(playlist.value.length<2){
     const current=creative.value
-    if(current?.assetUrl && current.type==='Vidéo' && videoElement.value){
+    if(current?.assetUrl && isVideo(current) && videoElement.value){
       videoElement.value.currentTime=0
       void videoElement.value.play().catch(()=>{})
       void recordPlayback(current.id)
@@ -74,16 +82,16 @@ function scheduleSlide(){
   if(slideTimer)clearTimeout(slideTimer)
   if(!import.meta.client||playlist.value.length<2)return
   const item=playlist.value[currentIndex.value%playlist.value.length]
-  if(item?.assetUrl && item.type==='Vidéo')return
+  if(item?.assetUrl && isVideo(item))return
   const seconds=item?.durationSeconds||8
   slideTimer=setTimeout(advanceSlide,seconds*1000)
 }
 watch(()=>playlist.value.map(x=>x.id).join('|'),()=>{currentIndex.value=0;scheduleSlide()})
 watch(currentIndex,scheduleSlide)
 onMounted(async()=>{document.addEventListener('fullscreenchange',syncFullscreen);document.addEventListener('webkitfullscreenchange',syncFullscreen as EventListener);await store.hydrate();updateTime();await refreshManifest();await heartbeat();scheduleSlide();clockTimer=setInterval(updateTime,15000);refreshTimer=setInterval(refreshManifest,15000);heartbeatTimer=setInterval(heartbeat,30000)})
-onBeforeUnmount(()=>{document.removeEventListener('fullscreenchange',syncFullscreen);document.removeEventListener('webkitfullscreenchange',syncFullscreen as EventListener);if(clockTimer)clearInterval(clockTimer);if(refreshTimer)clearInterval(refreshTimer);if(heartbeatTimer)clearInterval(heartbeatTimer);if(slideTimer)clearTimeout(slideTimer)})
+onBeforeUnmount(()=>{document.removeEventListener('fullscreenchange',syncFullscreen);document.removeEventListener('webkitfullscreenchange',syncFullscreen as EventListener);if(clockTimer)clearInterval(clockTimer);if(refreshTimer)clearInterval(refreshTimer);if(heartbeatTimer)clearInterval(heartbeatTimer);if(slideTimer)clearTimeout(slideTimer);if(controlsTimer)clearTimeout(controlsTimer)})
 </script>
-<template><main ref="playerRoot" class="player-page"><div v-if="screen" class="player-content"><div class="player-top"><span class="player-brand"><span class="brand-mark">A</span> admanager</span><span class="player-live"><i></i>{{remoteManifest?'LECTEUR CLOUD':'APERÇU LOCAL'}}</span><button type="button" class="player-fullscreen-button" :aria-pressed="isFullscreen" @click="toggleFullscreen">{{isFullscreen?'Quitter le plein écran':'⛶ Plein écran'}}</button></div><p v-if="fullscreenError" class="player-fullscreen-error" role="status">{{fullscreenError}}</p><p v-if="!remoteManifest" class="player-cloud-status">Diagnostic lecteur : {{cloudStatus}}</p><div v-if="creative" class="player-hero" :key="creative.id"><div class="player-copy"><span class="player-kicker">{{screen.location}} · {{screen.name}}</span><h1>{{creative.title}}</h1><p>{{creative.type}}<br>Diapositive {{currentIndex+1}} sur {{playlist.length}} · Passage automatique</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div><div class="player-dots"><span v-for="(_,i) in playlist" :key="i" :class="{current:i===currentIndex}"></span></div></div><div class="player-art" :class="creative.color" :style="creative.backgroundHex?{background:creative.backgroundHex}:undefined"><img v-if="creative.assetUrl && isImage(creative)" class="player-media" :src="creative.assetUrl" :alt="creative.title" @error="mediaError='Image introuvable : vérifie l’URL publique du fichier dans Supabase Storage.'"><video v-else-if="creative.assetUrl && isVideo(creative)" ref="videoElement" class="player-media" :src="creative.assetUrl" autoplay muted playsinline preload="auto" @ended="advanceSlide" @error="mediaError='Vidéo illisible : vérifie le fichier et son codec.'"></video><div v-else-if="creative.assetUrl" class="player-media-error" role="status">Format non pris en charge par le lecteur : {{ creative.type }}.</div><div v-else-if="isImage(creative)||isVideo(creative)" class="player-media-error" role="status">Aucune URL de fichier n’est enregistrée pour ce média. Réimporte le fichier dans le Studio.</div><template v-else><div class="player-shape shape-one"></div><div class="player-shape shape-two"></div><div class="player-art-caption">{{creative.title}}<br><b>À L’AFFICHE</b></div><div class="player-spark">✦</div></template><div v-if="mediaError" class="player-media-error" role="alert">{{ mediaError }}</div></div></div><div v-else class="player-empty"><div class="empty-screen-icon">▣</div><h1>Aucun contenu actif à cette heure</h1><p>Ajoute un média à la playlist ou vérifie ses horaires de programmation.</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div></div><div class="player-bottom"><span>ÉCRAN · {{screen.name.toUpperCase()}}</span><span>{{remoteManifest?'LECTURE CLOUD':cloudStatus}}</span></div></div><div v-else class="player-error"><span class="brand-mark">A</span><h1>Écran non associé</h1><p>Ce lien ne correspond à aucun écran disponible.</p><p class="player-cloud-status">{{cloudStatus}}</p></div></main></template>
+<template><main ref="playerRoot" class="player-page" :class="{'player-controls-hidden':isFullscreen&&!controlsVisible}" tabindex="0" @pointermove="showControls" @pointerdown="showControls" @keydown="showControls"><div v-if="screen" class="player-content"><div class="player-top"><span class="player-brand"><span class="brand-mark">A</span> admanager</span><span class="player-live"><i></i>{{remoteManifest?'LECTEUR CLOUD':'APERÇU LOCAL'}}</span><button type="button" class="player-fit-button" :aria-label="mediaFit==='contain'?'Remplir le cadre, avec recadrage possible':'Afficher le média entier'" @click="toggleMediaFit">{{mediaFit==='contain'?'Remplir':'Ajuster'}}</button><button type="button" class="player-fullscreen-button" :aria-label="isFullscreen?'Quitter le plein écran':'Passer en plein écran'" :aria-pressed="isFullscreen" @click="toggleFullscreen"><span aria-hidden="true">⛶</span><span class="player-fullscreen-label">{{isFullscreen?' Quitter le plein écran':' Plein écran'}}</span></button></div><p v-if="fullscreenError" class="player-fullscreen-error" role="status">{{fullscreenError}}</p><p v-if="!remoteManifest" class="player-cloud-status">Diagnostic lecteur : {{cloudStatus}}</p><div v-if="creative" class="player-hero" :key="creative.id"><div class="player-copy"><span class="player-kicker">{{screen.location}} · {{screen.name}}</span><h1 class="player-title" :title="creative.title">{{creative.title}}</h1><p>{{creative.type}}<br>Diapositive {{currentIndex+1}} sur {{playlist.length}} · Passage automatique</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div><div class="player-dots"><span v-for="(_,i) in playlist" :key="i" :class="{current:i===currentIndex}"></span></div></div><div class="player-art" :class="creative.color" :style="creative.backgroundHex?{background:creative.backgroundHex}:undefined"><img v-if="creative.assetUrl && isImage(creative)" class="player-media" :src="creative.assetUrl" :alt="creative.title" :style="{objectFit:mediaFit}" @error="mediaError='Image introuvable : vérifie l’URL publique du fichier dans Supabase Storage.'"><video v-else-if="creative.assetUrl && isVideo(creative)" ref="videoElement" class="player-media" :src="creative.assetUrl" :style="{objectFit:mediaFit}" autoplay muted playsinline preload="auto" @ended="advanceSlide" @error="mediaError='Vidéo illisible : vérifie le fichier et son codec.'"></video><div v-else-if="creative.assetUrl" class="player-media-error" role="status">Format non pris en charge par le lecteur : {{ creative.type }}.</div><div v-else-if="isImage(creative)||isVideo(creative)" class="player-media-error" role="status">Aucune URL de fichier n’est enregistrée pour ce média. Réimporte le fichier dans le Studio.</div><template v-else><div class="player-shape shape-one"></div><div class="player-shape shape-two"></div><div class="player-art-caption">{{creative.title}}<br><b>À L’AFFICHE</b></div><div class="player-spark">✦</div></template><div v-if="mediaError" class="player-media-error" role="alert">{{ mediaError }}</div></div></div><div v-else class="player-empty"><div class="empty-screen-icon">▣</div><h1>Aucun contenu actif à cette heure</h1><p>Ajoute un média à la playlist ou vérifie ses horaires de programmation.</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div></div><div class="player-bottom"><span>ÉCRAN · {{screen.name.toUpperCase()}}</span><span>{{remoteManifest?'LECTURE CLOUD':cloudStatus}}</span></div></div><div v-else class="player-error"><span class="brand-mark">A</span><h1>Écran non associé</h1><p>Ce lien ne correspond à aucun écran disponible.</p><p class="player-cloud-status">{{cloudStatus}}</p></div></main></template>
 <style>
 .player-page{position:fixed;inset:0;z-index:10;box-sizing:border-box;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#090c14;color:#fff}
 .player-content{box-sizing:border-box;display:flex;flex-direction:column;gap:clamp(8px,1.8vh,20px);width:100%;height:100%;min-height:0;padding:clamp(12px,2.5vw,32px);overflow:hidden}
@@ -102,13 +110,18 @@ onBeforeUnmount(()=>{document.removeEventListener('fullscreenchange',syncFullscr
 .player-error{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:20px;text-align:center}
 .player-cloud-status{font:500 10px/1.5 'DM Sans',sans-serif;color:#f4c08b;margin:8px 0;padding:8px 10px;border:1px solid #ffffff24;border-radius:6px;overflow-wrap:anywhere}
 .player-content>.player-cloud-status{align-self:flex-start}
+.player-top,.player-bottom{transition:opacity .25s ease}
+.player-controls-hidden .player-top,.player-controls-hidden .player-bottom{opacity:0;pointer-events:none}
+.player-title{position:relative!important;inset:auto!important;transform:none!important;animation:none!important;display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-width:100%;max-height:2.35em;margin:6px 0!important;overflow:hidden;overflow-wrap:anywhere;word-break:normal;line-height:1.12!important;letter-spacing:normal;font-size:clamp(22px,3.3vw,48px)!important}
+.player-fit-button{flex:none;min-height:44px;padding:9px 11px;border:1px solid #ffffff55;border-radius:10px;background:#ffffff12;color:#fff;font-family:inherit;font-size:12px;font-weight:600;line-height:1.1;cursor:pointer;white-space:nowrap;touch-action:manipulation}
 @media(max-width:760px) and (orientation:portrait){
   .player-content{gap:8px;padding: max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
-  .player-top{min-height:44px;gap:7px}.player-brand{font-size:13px}.player-live{font-size:9px}
-  .player-fullscreen-button{min-height:42px;padding:8px 9px;font-size:11px}
+  .player-top{min-height:44px;gap:7px}.player-brand{font-size:13px}.player-live{display:none}
+  .player-fit-button,.player-fullscreen-button{width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;font-size:11px}
+  .player-fullscreen-button{font-size:20px}.player-fullscreen-label{display:none}
   .player-hero{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:8px}
   .player-copy{max-height:25dvh;padding:0 2px}.player-kicker{font-size:10px!important}
-  .player-copy h1{margin:4px 0;font-size:clamp(18px,5vw,27px);line-height:1.1}
+  .player-copy h1{max-height:2.3em;margin:4px 0!important;font-size:clamp(18px,5vw,27px)!important;line-height:1.12!important;-webkit-line-clamp:2}
   .player-copy p{margin:4px 0;font-size:11px;line-height:1.35}
   .player-copy .player-clock,.player-copy .player-dots{display:none}
   .player-art{width:100%;height:100%;border-radius:12px}
@@ -116,7 +129,7 @@ onBeforeUnmount(()=>{document.removeEventListener('fullscreenchange',syncFullscr
 }
 @media(max-width:900px) and (orientation:landscape){
   .player-content{gap:6px;padding:max(8px,env(safe-area-inset-top)) 12px max(8px,env(safe-area-inset-bottom))}
-  .player-top{min-height:36px}.player-fullscreen-button{min-height:36px;padding:6px 10px;font-size:11px}
+  .player-top{min-height:36px}.player-fullscreen-button,.player-fit-button{min-height:36px;padding:6px 9px;font-size:11px}
   .player-hero{grid-template-columns:minmax(0,.55fr) minmax(0,1.45fr);gap:12px}
   .player-copy h1{font-size:clamp(16px,3.5vh,25px);line-height:1.1}
   .player-copy .player-clock,.player-copy .player-dots{display:none}
