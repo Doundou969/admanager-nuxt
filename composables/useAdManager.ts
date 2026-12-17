@@ -133,6 +133,21 @@ export const useAdManager = () => {
     cloudError.value=''
     persist()
   }
+  async function refreshScreenStatuses() {
+    if(!supabase || !cloudConnected.value || !organizationId.value) return
+    const {data,error}=await supabase.from('screens').select('id,last_seen_at').eq('organization_id',organizationId.value)
+    if(error) throw error
+    const latest=new Map<string,string|null>((data||[]).map((row:any)=>[String(row.id),row.last_seen_at as string|null] as [string,string|null]))
+    const now=Date.now()
+    screens.value=screens.value.map(screen=>{
+      if(!latest.has(screen.id)) return screen
+      const value=latest.get(screen.id)
+      const timestamp=value?new Date(value).getTime():NaN
+      const online=Number.isFinite(timestamp)&&now-timestamp<120000
+      return {...screen,status:online?'En ligne':'Hors ligne',lastSeen:value?new Date(value).toLocaleString('fr-FR'):'Jamais connectée'}
+    })
+    persist()
+  }
   async function hydrate() {
     if(!import.meta.client) return
     // Retry cloud hydration after auth/session becomes available, even if local data was already hydrated.
@@ -199,9 +214,13 @@ export const useAdManager = () => {
     const supportedMimeTypes = new Set(['image/jpeg','image/png','image/webp','image/gif','image/avif','video/mp4','video/webm'])
     const extension = file.name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || ''
     const mimeByExtension:Record<string,string> = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',avif:'image/avif',mp4:'video/mp4',webm:'video/webm'}
-    const reportedMime = String(file.type || '').toLowerCase()
+    const mimeAliases:Record<string,string> = {'image/jpg':'image/jpeg','image/pjpeg':'image/jpeg','video/x-webm':'video/webm'}
+    const rawMime = String(file.type || '').toLowerCase()
+    const reportedMime = mimeAliases[rawMime] || rawMime
     const genericMime = !reportedMime || reportedMime === 'application/octet-stream' || reportedMime === 'binary/octet-stream'
-    const mimeType = genericMime ? mimeByExtension[extension] : (supportedMimeTypes.has(reportedMime) ? reportedMime : '')
+    const extensionMime = mimeByExtension[extension]
+    const extensionSupported = !extension || Boolean(extensionMime)
+    const mimeType = !extensionSupported ? '' : genericMime ? extensionMime : (supportedMimeTypes.has(reportedMime) && (!extensionMime || extensionMime === reportedMime) ? reportedMime : '')
     if (!mimeType) throw new Error('Format non pris en charge. Images : JPG, PNG, WebP, GIF ou AVIF. Vidéos : MP4 ou WebM. Convertis HEIC/MOV en JPG/MP4.')
     if (file.size > 50 * 1024 * 1024) throw new Error('Le fichier dépasse la limite de 50 Mo.')
 
@@ -322,5 +341,5 @@ export const useAdManager = () => {
     if(error) throw error
     return data as {period_start:string;period_end:string;campaigns:Array<{campaign_id:string;name:string;advertiser:string;start_date:string|null;end_date:string|null;creative_count:number;screens:number;plays:number}>}
   }
-  return {screens,campaigns,creatives,hydrate,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,updateCampaign,deleteCampaign,reloadCampaignsFromCloud,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
+  return {screens,campaigns,creatives,hydrate,refreshScreenStatuses,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,updateCampaign,deleteCampaign,reloadCampaignsFromCloud,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
 }
