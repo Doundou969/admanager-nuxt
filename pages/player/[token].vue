@@ -9,9 +9,27 @@ const playlist=computed<PlaybackItem[]>(()=>remoteManifest.value
   ? remoteManifest.value.playlist.map(i=>({id:i.id,title:i.title,type:i.type,color:'blue',backgroundHex:i.background_color,assetUrl:i.asset_url,durationSeconds:i.duration_seconds||8}))
   : (()=>{const s=localScreen.value;const ids=s?.creativeIds?.length?s.creativeIds:(s?.creativeId?[s.creativeId]:[]);return ids.map(id=>store.creatives.value.find(c=>c.id===id)).filter((c):c is NonNullable<typeof c>=>Boolean(c)).map(c=>({id:c.id,title:c.title,type:c.type,color:c.color,assetUrl:c.assetUrl,durationSeconds:8}))})())
 const creative=computed(()=>playlist.value.length?playlist.value[currentIndex.value%playlist.value.length]:undefined)
-const videoElement=ref<HTMLVideoElement|null>(null)
+const videoElement=ref<HTMLVideoElement|null>(null), playerRoot=ref<HTMLElement|null>(null), isFullscreen=ref(false), fullscreenError=ref('')
 const supabase=import.meta.client?useNuxtApp().$supabase:null
 let clockTimer:ReturnType<typeof setInterval>|undefined, refreshTimer:ReturnType<typeof setInterval>|undefined, heartbeatTimer:ReturnType<typeof setInterval>|undefined, slideTimer:ReturnType<typeof setTimeout>|undefined
+function syncFullscreen(){
+  if(!import.meta.client)return
+  const doc=document as Document&{webkitFullscreenElement?:Element|null}
+  isFullscreen.value=Boolean(doc.fullscreenElement||doc.webkitFullscreenElement)
+}
+async function toggleFullscreen(){
+  if(!import.meta.client)return
+  fullscreenError.value=''
+  const doc=document as Document&{webkitFullscreenElement?:Element|null;webkitExitFullscreen?:()=>void|Promise<void>}
+  const active=doc.fullscreenElement||doc.webkitFullscreenElement
+  try{
+    if(active){if(doc.exitFullscreen)await doc.exitFullscreen();else await doc.webkitExitFullscreen?.();return}
+    const node=playerRoot.value as (HTMLElement&{webkitRequestFullscreen?:()=>void|Promise<void>})|null
+    if(node?.requestFullscreen)await node.requestFullscreen()
+    else if(node?.webkitRequestFullscreen)await node.webkitRequestFullscreen()
+    else fullscreenError.value='Le plein écran natif n’est pas disponible dans ce navigateur.'
+  }catch{fullscreenError.value='Le navigateur a refusé le plein écran. Le lecteur reste adapté à la fenêtre.'}
+}
 function updateTime(){time.value=new Intl.DateTimeFormat('fr-FR',{hour:'2-digit',minute:'2-digit'}).format(new Date())}
 async function refreshManifest(){
   if(!supabase){cloudStatus.value='Client Supabase absent dans cette page.';return}
@@ -58,9 +76,45 @@ function scheduleSlide(){
 }
 watch(()=>playlist.value.map(x=>x.id).join('|'),()=>{currentIndex.value=0;scheduleSlide()})
 watch(currentIndex,scheduleSlide)
-onMounted(async()=>{await store.hydrate();updateTime();await refreshManifest();await heartbeat();scheduleSlide();clockTimer=setInterval(updateTime,15000);refreshTimer=setInterval(refreshManifest,15000);heartbeatTimer=setInterval(heartbeat,30000)})
-onBeforeUnmount(()=>{if(clockTimer)clearInterval(clockTimer);if(refreshTimer)clearInterval(refreshTimer);if(heartbeatTimer)clearInterval(heartbeatTimer);if(slideTimer)clearTimeout(slideTimer)})
+onMounted(async()=>{document.addEventListener('fullscreenchange',syncFullscreen);document.addEventListener('webkitfullscreenchange',syncFullscreen as EventListener);await store.hydrate();updateTime();await refreshManifest();await heartbeat();scheduleSlide();clockTimer=setInterval(updateTime,15000);refreshTimer=setInterval(refreshManifest,15000);heartbeatTimer=setInterval(heartbeat,30000)})
+onBeforeUnmount(()=>{document.removeEventListener('fullscreenchange',syncFullscreen);document.removeEventListener('webkitfullscreenchange',syncFullscreen as EventListener);if(clockTimer)clearInterval(clockTimer);if(refreshTimer)clearInterval(refreshTimer);if(heartbeatTimer)clearInterval(heartbeatTimer);if(slideTimer)clearTimeout(slideTimer)})
 </script>
-<template><main class="player-page"><div v-if="screen" class="player-content"><div class="player-top"><span class="player-brand"><span class="brand-mark">A</span> admanager</span><span class="player-live"><i></i>{{remoteManifest?'LECTEUR CLOUD':'APERÇU LOCAL'}}</span></div><p v-if="!remoteManifest" class="player-cloud-status">Diagnostic lecteur : {{cloudStatus}}</p><div v-if="creative" class="player-hero" :key="creative.id"><div class="player-copy"><span class="player-kicker">{{screen.location}} · {{screen.name}}</span><h1>{{creative.title}}</h1><p>{{creative.type}}<br>Diapositive {{currentIndex+1}} sur {{playlist.length}} · Passage automatique</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div><div class="player-dots"><span v-for="(_,i) in playlist" :key="i" :class="{current:i===currentIndex}"></span></div></div><div class="player-art" :class="creative.color" :style="creative.backgroundHex?{background:creative.backgroundHex}:undefined"><img v-if="creative.assetUrl && creative.type === 'Image'" class="player-media" :src="creative.assetUrl" :alt="creative.title"><video v-else-if="creative.assetUrl" ref="videoElement" class="player-media" :src="creative.assetUrl" autoplay muted playsinline preload="auto" @ended="advanceSlide"></video><template v-else><div class="player-shape shape-one"></div><div class="player-shape shape-two"></div><div class="player-art-caption">{{creative.title}}<br><b>À L’AFFICHE</b></div><div class="player-spark">✦</div></template></div></div><div v-else class="player-empty"><div class="empty-screen-icon">▣</div><h1>Aucun contenu actif à cette heure</h1><p>Ajoute un média à la playlist ou vérifie ses horaires de programmation.</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div></div><div class="player-bottom"><span>ÉCRAN · {{screen.name.toUpperCase()}}</span><span>{{remoteManifest?'LECTURE CLOUD':cloudStatus}}</span></div></div><div v-else class="player-error"><span class="brand-mark">A</span><h1>Écran non associé</h1><p>Ce lien ne correspond à aucun écran disponible.</p><p class="player-cloud-status">{{cloudStatus}}</p></div></main></template>
-<style>.player-cloud-status{font:500 10px/1.5 'DM Sans',sans-serif;color:#f4c08b;margin:8px 0;padding:8px 10px;border:1px solid #ffffff24;border-radius:6px;overflow-wrap:anywhere}.player-content>.player-cloud-status{align-self:flex-start}.player-media{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+<template><main ref="playerRoot" class="player-page"><div v-if="screen" class="player-content"><div class="player-top"><span class="player-brand"><span class="brand-mark">A</span> admanager</span><span class="player-live"><i></i>{{remoteManifest?'LECTEUR CLOUD':'APERÇU LOCAL'}}</span><button type="button" class="player-fullscreen-button" :aria-pressed="isFullscreen" @click="toggleFullscreen">{{isFullscreen?'Quitter le plein écran':'⛶ Plein écran'}}</button></div><p v-if="fullscreenError" class="player-fullscreen-error" role="status">{{fullscreenError}}</p><p v-if="!remoteManifest" class="player-cloud-status">Diagnostic lecteur : {{cloudStatus}}</p><div v-if="creative" class="player-hero" :key="creative.id"><div class="player-copy"><span class="player-kicker">{{screen.location}} · {{screen.name}}</span><h1>{{creative.title}}</h1><p>{{creative.type}}<br>Diapositive {{currentIndex+1}} sur {{playlist.length}} · Passage automatique</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div><div class="player-dots"><span v-for="(_,i) in playlist" :key="i" :class="{current:i===currentIndex}"></span></div></div><div class="player-art" :class="creative.color" :style="creative.backgroundHex?{background:creative.backgroundHex}:undefined"><img v-if="creative.assetUrl && creative.type === 'Image'" class="player-media" :src="creative.assetUrl" :alt="creative.title"><video v-else-if="creative.assetUrl" ref="videoElement" class="player-media" :src="creative.assetUrl" autoplay muted playsinline preload="auto" @ended="advanceSlide"></video><template v-else><div class="player-shape shape-one"></div><div class="player-shape shape-two"></div><div class="player-art-caption">{{creative.title}}<br><b>À L’AFFICHE</b></div><div class="player-spark">✦</div></template></div></div><div v-else class="player-empty"><div class="empty-screen-icon">▣</div><h1>Aucun contenu actif à cette heure</h1><p>Ajoute un média à la playlist ou vérifie ses horaires de programmation.</p><div class="player-clock">{{time}} <span>·</span> DAKAR, SÉNÉGAL</div></div><div class="player-bottom"><span>ÉCRAN · {{screen.name.toUpperCase()}}</span><span>{{remoteManifest?'LECTURE CLOUD':cloudStatus}}</span></div></div><div v-else class="player-error"><span class="brand-mark">A</span><h1>Écran non associé</h1><p>Ce lien ne correspond à aucun écran disponible.</p><p class="player-cloud-status">{{cloudStatus}}</p></div></main></template>
+<style>
+.player-page{position:fixed;inset:0;z-index:10;box-sizing:border-box;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#090c14;color:#fff}
+.player-content{box-sizing:border-box;display:flex;flex-direction:column;gap:clamp(8px,1.8vh,20px);width:100%;height:100%;min-height:0;padding:clamp(12px,2.5vw,32px);overflow:hidden}
+.player-top{display:flex;align-items:center;gap:10px;min-width:0;flex:none}
+.player-brand{flex:none}.player-live{margin-left:auto;min-width:0;white-space:nowrap}
+.player-fullscreen-button{flex:none;min-height:44px;padding:9px 13px;border:1px solid #ffffff55;border-radius:10px;background:#ffffff12;color:#fff;font-family:inherit;font-size:13px;font-weight:600;line-height:1.1;cursor:pointer;white-space:nowrap;touch-action:manipulation}
+.player-fullscreen-button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.player-fullscreen-error{flex:none;margin:0;padding:7px 10px;border-radius:8px;background:#7a3434;color:#fff;font:12px/1.4 sans-serif}
+.player-hero{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(12px,3vw,40px);flex:1;min-height:0;align-items:stretch}
+.player-copy{display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:0;overflow:hidden}
+.player-art{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;overflow:hidden;border-radius:clamp(10px,2vw,24px)}
+.player-media{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:#050608}
+.player-bottom{display:flex;justify-content:space-between;align-items:center;gap:8px;flex:none;min-width:0;overflow:hidden;font-size:clamp(9px,.9vw,12px)}
+.player-empty{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;min-height:0;text-align:center;padding:12px}
+.player-error{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:20px;text-align:center}
+.player-cloud-status{font:500 10px/1.5 'DM Sans',sans-serif;color:#f4c08b;margin:8px 0;padding:8px 10px;border:1px solid #ffffff24;border-radius:6px;overflow-wrap:anywhere}
+.player-content>.player-cloud-status{align-self:flex-start}
+@media(max-width:760px) and (orientation:portrait){
+  .player-content{gap:8px;padding: max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
+  .player-top{min-height:44px;gap:7px}.player-brand{font-size:13px}.player-live{font-size:9px}
+  .player-fullscreen-button{min-height:42px;padding:8px 9px;font-size:11px}
+  .player-hero{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:8px}
+  .player-copy{max-height:25dvh;padding:0 2px}.player-kicker{font-size:10px!important}
+  .player-copy h1{margin:4px 0;font-size:clamp(18px,5vw,27px);line-height:1.1}
+  .player-copy p{margin:4px 0;font-size:11px;line-height:1.35}
+  .player-copy .player-clock,.player-copy .player-dots{display:none}
+  .player-art{width:100%;height:100%;border-radius:12px}
+  .player-bottom{flex-wrap:wrap;font-size:9px}
+}
+@media(max-width:900px) and (orientation:landscape){
+  .player-content{gap:6px;padding:max(8px,env(safe-area-inset-top)) 12px max(8px,env(safe-area-inset-bottom))}
+  .player-top{min-height:36px}.player-fullscreen-button{min-height:36px;padding:6px 10px;font-size:11px}
+  .player-hero{grid-template-columns:minmax(0,.55fr) minmax(0,1.45fr);gap:12px}
+  .player-copy h1{font-size:clamp(16px,3.5vh,25px);line-height:1.1}
+  .player-copy .player-clock,.player-copy .player-dots{display:none}
+  .player-art{border-radius:10px}.player-bottom{font-size:8px}
+}
 </style>
