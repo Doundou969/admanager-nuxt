@@ -13,7 +13,7 @@ function normalizedMediaType(type:string){return String(type||'').normalize('NFD
 function isImage(item:PlaybackItem){const type=normalizedMediaType(item.type),url=item.assetUrl||'';return type.includes('image')||/\.(?:jpe?g|png|webp|gif|avif|bmp)(?:$|[?#])/i.test(url)}
 function isVideo(item:PlaybackItem){const type=normalizedMediaType(item.type),url=item.assetUrl||'';return type.includes('video')||/\.(?:mp4|m4v|webm|ogv|mov)(?:$|[?#])/i.test(url)}
 watch(()=>creative.value?.id,()=>{mediaError.value=''})
-const videoElement=ref<HTMLVideoElement|null>(null), playerRoot=ref<HTMLElement|null>(null), isFullscreen=ref(false), fullscreenError=ref(''), mediaError=ref(''), mediaFit=ref<'contain'|'cover'>('contain'), controlsVisible=ref(true)
+const videoElement=ref<HTMLVideoElement|null>(null), playerRoot=ref<HTMLElement|null>(null), isFullscreen=ref(false), fullscreenError=ref(''), mediaError=ref(''), mediaFit=ref<'contain'|'cover'>('cover'), controlsVisible=ref(true)
 const supabase=import.meta.client?useNuxtApp().$supabase:null
 let clockTimer:ReturnType<typeof setInterval>|undefined, refreshTimer:ReturnType<typeof setInterval>|undefined, heartbeatTimer:ReturnType<typeof setInterval>|undefined, slideTimer:ReturnType<typeof setTimeout>|undefined, controlsTimer:ReturnType<typeof setTimeout>|undefined
 function toggleMediaFit(){mediaFit.value=mediaFit.value==='contain'?'cover':'contain'}
@@ -22,11 +22,12 @@ function showControls(){
   if(controlsTimer)clearTimeout(controlsTimer)
   if(isFullscreen.value)controlsTimer=setTimeout(()=>{controlsVisible.value=false},3500)
 }
+// En plein écran, privilégie le remplissage du viewport; l’utilisateur peut choisir Ajuster s’il veut garder toute l’image.
 function syncFullscreen(){
   if(!import.meta.client)return
   const doc=document as Document&{webkitFullscreenElement?:Element|null}
   isFullscreen.value=Boolean(doc.fullscreenElement||doc.webkitFullscreenElement)
-  if(isFullscreen.value)showControls()
+  if(isFullscreen.value){mediaFit.value='cover';showControls()}
   else{if(controlsTimer)clearTimeout(controlsTimer);controlsVisible.value=true}
 }
 async function toggleFullscreen(){
