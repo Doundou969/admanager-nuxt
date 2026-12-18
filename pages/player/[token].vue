@@ -141,4 +141,21 @@ onBeforeUnmount(()=>{document.removeEventListener('fullscreenchange',syncFullscr
   .player-copy .player-clock,.player-copy .player-dots{display:none}
   .player-art{border-radius:10px}.player-bottom{font-size:8px}
 }
+
+/* Full-bleed adaptive signage: media covers the complete available viewport on every aspect ratio. */
+.player-content{position:relative;display:block;width:100%;height:100%;min-width:0;min-height:0;padding:0;overflow:hidden}
+.player-hero{position:absolute;inset:0;display:block!important;width:100%;height:100%;min-width:0;min-height:0;margin:0}
+.player-copy{display:none!important}
+.player-art{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;border-radius:0;overflow:hidden}
+.player-media{object-position:50% 50%;background:transparent}
+.player-top{position:absolute;z-index:5;top:max(8px,env(safe-area-inset-top,0px));left:max(8px,env(safe-area-inset-left,0px));right:max(8px,env(safe-area-inset-right,0px));box-sizing:border-box;min-height:44px;padding:5px 8px;border-radius:12px;background:linear-gradient(90deg,#090c14b8,#090c1470);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.player-bottom{position:absolute;z-index:5;right:max(8px,env(safe-area-inset-right,0px));bottom:max(8px,env(safe-area-inset-bottom,0px));left:max(8px,env(safe-area-inset-left,0px));box-sizing:border-box;min-height:32px;padding:6px 10px;border-radius:10px;background:linear-gradient(0deg,#090c14b8,#090c1460);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.player-content>.player-cloud-status{position:absolute;z-index:6;top:calc(max(8px,env(safe-area-inset-top,0px)) + 52px);left:max(8px,env(safe-area-inset-left,0px));max-width:min(420px,calc(100vw - 32px));box-sizing:border-box}
+.player-fullscreen-error{position:absolute;z-index:7;top:calc(max(8px,env(safe-area-inset-top,0px)) + 52px);right:max(8px,env(safe-area-inset-right,0px));max-width:min(420px,calc(100vw - 32px));box-sizing:border-box}
+.player-empty{position:absolute;inset:0;z-index:1;box-sizing:border-box}
+.player-controls-hidden .player-content{gap:0!important;padding:0!important}
+.player-controls-hidden .player-hero{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important}
+.player-controls-hidden .player-art{width:100%;height:100%;border-radius:0}
+@media(max-width:760px){.player-top{gap:6px;min-height:44px}.player-brand{font-size:12px}.player-fit-button{font-size:10px}.player-bottom{font-size:8px}}
+@media(max-height:420px){.player-top{min-height:36px}.player-bottom{min-height:26px;padding:4px 8px}}
 </style>
