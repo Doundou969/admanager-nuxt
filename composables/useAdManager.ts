@@ -3,6 +3,7 @@ export interface Screen {
   lastSeen: string; token: string; creativeId?: string | null; creativeIds?: string[]
   playlistSchedules?: Record<string, { startsAt: string | null; endsAt: string | null; repeatDays?: number[] | null; dailyStart?: string | null; dailyEnd?: string | null; timezone?: string | null }>
 }
+export interface ScreenGroup { id:string; name:string; screenIds:string[] }
 export interface Campaign { id: string; name: string; advertiser: string; screens: number; start: string; end: string; status: 'Active' | 'Programmée' | 'Brouillon' | 'Terminée'; creativeIds?: string[] }
 export interface Creative { id: string; title: string; type: string; updatedAt: string; color: string; assetUrl?: string | null }
 
@@ -34,6 +35,7 @@ export const useAdManager = () => {
     { id:'scr-02', name:'Vitrine principale', location:'Dakar · Almadies', status:'En ligne', lastSeen:'Il y a 2 min', token:'demo-screen-02' },
     { id:'scr-03', name:'Menu board — salle', location:'Thiès · Centre', status:'Hors ligne', lastSeen:'Il y a 3 h', token:'demo-screen-03' }
   ])
+  const screenGroups = useState<ScreenGroup[]>('admanager-screen-groups', () => [])
   const campaigns = useState<Campaign[]>('admanager-campaigns', () => [
     { id:'cmp-01', name:'Offre déjeuner', advertiser:'Le Baobab', screens:4, start:'2026-06-01', end:'2026-06-30', status:'Active' },
     { id:'cmp-02', name:'Ouverture été', advertiser:'Maison Kër', screens:2, start:'2026-06-20', end:'2026-07-15', status:'Programmée' },
@@ -52,13 +54,13 @@ export const useAdManager = () => {
 
   function persist() {
     if (!import.meta.client) return
-    localStorage.setItem('admanager-demo-v1', JSON.stringify({ screens:screens.value, campaigns:campaigns.value, creatives:creatives.value }))
+    localStorage.setItem('admanager-demo-v1', JSON.stringify({ screens:screens.value, campaigns:campaigns.value, creatives:creatives.value, screenGroups:screenGroups.value }))
   }
   function loadLocal() {
     if (!import.meta.client) return
     try {
       const raw=localStorage.getItem('admanager-demo-v1')
-      if (raw) { const d=JSON.parse(raw); if(Array.isArray(d.screens))screens.value=d.screens; if(Array.isArray(d.campaigns))campaigns.value=d.campaigns; if(Array.isArray(d.creatives))creatives.value=d.creatives }
+      if (raw) { const d=JSON.parse(raw); if(Array.isArray(d.screens))screens.value=d.screens; if(Array.isArray(d.campaigns))campaigns.value=d.campaigns; if(Array.isArray(d.creatives))creatives.value=d.creatives; if(Array.isArray(d.screenGroups))screenGroups.value=d.screenGroups }
     } catch(e) { console.warn('Données locales illisibles',e) }
   }
   async function importLocalToCloud(orgId:string) {
@@ -129,6 +131,15 @@ export const useAdManager = () => {
     }
     screens.value=(screenRows||[]).map((r:any)=>({...mapScreen(r),creativeIds:idsByScreen.get(r.id)||[],playlistSchedules:schedulesByScreen.get(r.id)||{}}))
     creatives.value=(creativeRows||[]).map(mapCreative)
+    const [{data:groupRows,error:groupError},{data:groupMemberRows,error:groupMemberError}]=await Promise.all([
+      supabase.from('screen_groups').select('id,name').eq('organization_id',orgId).order('created_at'),
+      supabase.from('screen_group_screens').select('group_id,screen_id').eq('organization_id',orgId)
+    ])
+    if(groupError) throw groupError
+    if(groupMemberError) throw groupMemberError
+    const membersByGroup=new Map<string,string[]>()
+    for(const row of groupMemberRows||[]) membersByGroup.set(row.group_id,[...(membersByGroup.get(row.group_id)||[]),row.screen_id])
+    screenGroups.value=(groupRows||[]).map((row:any)=>({id:row.id,name:row.name,screenIds:membersByGroup.get(row.id)||[]}))
     cloudConnected.value=true
     cloudError.value=''
     persist()
@@ -156,6 +167,20 @@ export const useAdManager = () => {
     try { await loadCloud() } catch(e:any) { cloudError.value=e?.message||'Erreur de synchronisation Supabase'; console.warn('Cloud AdManager:',cloudError.value) }
     initialized.value=true
   }
+  async function createScreenPairingCode(screenId:string) {
+    if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour générer un code TV.')
+    const {data,error}=await supabase.rpc('create_admanager_screen_pairing_code',{p_screen_id:screenId})
+    if(error) throw error
+    return data as {code:string;expires_at:string}
+  }
+  async function consumeScreenPairingCode(code:string) {
+    if(!supabase) throw new Error('Configuration Supabase introuvable sur cet appareil.')
+    const clean=String(code||'').toUpperCase().replace(/[^A-F0-9]/g,'')
+    if(!clean) throw new Error('Saisis un code d’appairage valide.')
+    const {data,error}=await supabase.rpc('consume_admanager_screen_pairing_code',{p_code:clean})
+    if(error) throw error
+    return data as {device_token:string;screen_name:string;location:string}
+  }
   async function addScreen(name:string,location:string) {
     if(cloudConnected.value && supabase) {
       const {data,error}=await supabase.from('screens').insert({organization_id:organizationId.value,name,location:location||'Emplacement à définir'}).select('*').single()
@@ -182,6 +207,45 @@ export const useAdManager = () => {
     }
     screens.value=screens.value.map(s=>s.id===screenId?{...s,creativeIds:[...creativeIds],creativeId:creativeIds[0]||null,playlistSchedules:Object.fromEntries(creativeIds.filter(id=>preserved[id]).map(id=>[id,preserved[id]]))}:s)
     persist()
+  }
+
+  async function saveScreenGroup(groupId:string|null,name:string,screenIds:string[]) {
+    const cleanName=name.trim(),ids=[...new Set(screenIds)]
+    if(!cleanName) throw new Error('Donne un nom au groupe.')
+    if(cleanName.length>80) throw new Error('Le nom du groupe ne peut pas dépasser 80 caractères.')
+    if(ids.some(id=>!screens.value.some(screen=>screen.id===id))) throw new Error('Un écran sélectionné n’est plus disponible. Actualise la page.')
+    if(cloudConnected.value && supabase) {
+      const {data,error}=await supabase.rpc('save_admanager_screen_group',{p_group_id:groupId,p_name:cleanName,p_screen_ids:ids})
+      if(error) throw error
+      let row:any=data
+      if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
+      if(!row?.id) throw new Error('Supabase n’a pas retourné le groupe enregistré.')
+      const group:ScreenGroup={id:String(row.id),name:String(row.name||cleanName),screenIds:Array.isArray(row.screen_ids)?row.screen_ids.map(String):ids}
+      screenGroups.value=groupId?screenGroups.value.map(item=>item.id===groupId?group:item):[...screenGroups.value,group]
+      persist();return group
+    }
+    const group:ScreenGroup={id:groupId||localId('grp'),name:cleanName,screenIds:ids}
+    screenGroups.value=groupId?screenGroups.value.map(item=>item.id===groupId?group:item):[...screenGroups.value,group]
+    persist();return group
+  }
+  async function deleteScreenGroup(groupId:string) {
+    if(cloudConnected.value && supabase) {
+      const {error}=await supabase.rpc('delete_admanager_screen_group',{p_group_id:groupId})
+      if(error) throw error
+    }
+    screenGroups.value=screenGroups.value.filter(group=>group.id!==groupId);persist()
+  }
+  async function assignPlaylistToGroup(groupId:string,creativeIds:string[]) {
+    const group=screenGroups.value.find(item=>item.id===groupId)
+    if(!group) throw new Error('Groupe introuvable. Actualise la page.')
+    const targets=group.screenIds.filter(id=>screens.value.some(screen=>screen.id===id))
+    if(!targets.length) throw new Error('Ce groupe ne contient aucun écran disponible.')
+    let completed=0
+    for(const screenId of targets) {
+      try { await assignPlaylist(screenId,creativeIds); completed++ }
+      catch(error:any) { throw new Error(`Playlist appliquée à ${completed}/${targets.length} écran(s). Échec sur « ${screens.value.find(s=>s.id===screenId)?.name||screenId} » : ${error?.message||'erreur inconnue'}`) }
+    }
+    return {completed,total:targets.length}
   }
 
   async function setPlaylistSchedule(screenId:string,creativeId:string,startsAt:string|null,endsAt:string|null) {
@@ -250,14 +314,14 @@ export const useAdManager = () => {
     return data
   }
 
-  async function addCreative(title:string,type='Visuel personnalisé') {
+  async function addCreative(title:string,type='Visuel personnalisé',assetUrl:string|null=null) {
     const color=['peach','blue','green'][Math.floor(Math.random()*3)]!
     if(cloudConnected.value && supabase) {
-      const {data,error}=await supabase.from('creatives').insert({organization_id:organizationId.value,title,content_type:type,background_color:colorHex[color],duration_seconds:8}).select('*').single()
+      const {data,error}=await supabase.from('creatives').insert({organization_id:organizationId.value,title,content_type:type,asset_url:assetUrl,background_color:colorHex[color],duration_seconds:8}).select('*').single()
       if(error) throw error
       creatives.value.unshift(mapCreative(data)); persist(); return
     }
-    creatives.value.unshift({id:localId('cr'),title,type,updatedAt:'À l’instant',color}); persist()
+    creatives.value.unshift({id:localId('cr'),title,type,updatedAt:'À l’instant',color,assetUrl}); persist()
   }
   async function loadPlaybackReport(days:number=7) {
     if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour consulter les rapports.')
@@ -265,6 +329,24 @@ export const useAdManager = () => {
     if(error) throw error
     return data as {period_start:string;period_end:string;total_plays:number;by_screen:Array<{screen_id:string;name:string;location:string;plays:number}>;by_creative:Array<{creative_id:string;title:string;type:string;plays:number}>}
   }
+  async function loadCampaignTargets() {
+    if(!supabase||!cloudConnected.value||!organizationId.value) throw new Error('Connecte-toi à Supabase pour charger les cibles de campagne.')
+    const {data,error}=await supabase.from('campaign_screen_targets').select('campaign_id,screen_id,timezone,active_days,daily_start,daily_end').eq('organization_id',organizationId.value)
+    if(error) throw error
+    // Supabase normally returns an array here; normalize unexpected object responses before mapping.
+    const rows:any[]=Array.isArray(data)?data:(data&&typeof data==='object'?[data]:[])
+    return rows.map((row:any)=>({campaign_id:String(row.campaign_id),screen_id:String(row.screen_id),timezone:String(row.timezone||'Africa/Dakar'),active_days:Array.isArray(row.active_days)?row.active_days.map(Number):null,daily_start:row.daily_start||null,daily_end:row.daily_end||null})) as Array<{campaign_id:string;screen_id:string;timezone:string;active_days:number[]|null;daily_start:string|null;daily_end:string|null}>
+  }
+  async function saveCampaignTargets(campaignId:string,screenIds:string[],timezone:string,activeDays:number[],dailyStart:string|null,dailyEnd:string|null) {
+    if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour programmer une campagne.')
+    const ids=[...new Set(screenIds)],days=[...new Set(activeDays)].sort((a,b)=>a-b)
+    if(!timezone) throw new Error('Choisis un fuseau horaire.')
+    if(!days.length||days.some(day=>!Number.isInteger(day)||day<1||day>7)) throw new Error('Choisis au moins un jour valide.')
+    if(Boolean(dailyStart)!==Boolean(dailyEnd)) throw new Error('Renseigne les deux heures ou aucune.')
+    const {error}=await supabase.rpc('set_admanager_campaign_targets_v2',{p_campaign_id:campaignId,p_screen_ids:ids,p_timezone:timezone,p_active_days:days,p_daily_start:dailyStart,p_daily_end:dailyEnd})
+    if(error) throw error
+  }
+
   async function addCampaign(name:string,advertiser:string,start:string|null,end:string|null,creativeIds:string[]) {
     if(!supabase||!cloudConnected.value) throw new Error('Connecte-toi à Supabase pour créer une campagne.')
     const cleanName=name.trim(),cleanAdvertiser=advertiser.trim(),ids=[...new Set(creativeIds)]
@@ -274,7 +356,7 @@ export const useAdManager = () => {
     if(error) throw error
     let row:any=data
     if(typeof row==='string'){try{row=JSON.parse(row)}catch{}}
-    campaigns.value.unshift(mapCampaign(row,ids));persist()
+    campaigns.value.unshift(mapCampaign(row,ids));persist();return String(row.id)
   }
   async function reloadCampaignsFromCloud() {
     if(!supabase||!cloudConnected.value||!organizationId.value) throw new Error('Connexion Supabase indisponible.')
@@ -341,5 +423,5 @@ export const useAdManager = () => {
     if(error) throw error
     return data as {period_start:string;period_end:string;campaigns:Array<{campaign_id:string;name:string;advertiser:string;start_date:string|null;end_date:string|null;creative_count:number;screens:number;plays:number}>}
   }
-  return {screens,campaigns,creatives,hydrate,refreshScreenStatuses,persist,addScreen,assignPlaylist,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,updateCampaign,deleteCampaign,reloadCampaignsFromCloud,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
+  return {screens,screenGroups,campaigns,creatives,hydrate,createScreenPairingCode,consumeScreenPairingCode,refreshScreenStatuses,persist,addScreen,assignPlaylist,saveScreenGroup,deleteScreenGroup,assignPlaylistToGroup,setPlaylistSchedule,setWeeklyPlaylistSchedule,addCreative,uploadCreative,addCampaign,updateCampaign,deleteCampaign,reloadCampaignsFromCloud,loadCampaignTargets,saveCampaignTargets,loadCampaignReport,cloudConnected,cloudError,loadPlaybackReport}
 }
